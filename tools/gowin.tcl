@@ -11,7 +11,7 @@ create_project -name $name -dir build -pn GW5A-LV25MG121NC1/I0 -device_version $
 set in [open ../../src/pll.v]; set text [read $in]; close $in
 set out [open pll.v w]; if {$whole} { puts $out "`define WHOLE" }; puts -nonewline $out $text; close $out
 add_file [file normalize pll.v]
-foreach file {top.v hdmi_tx.v pattern.v primer25k.cst timing.sdc} { add_file [file normalize ../../src/$file] }
+foreach file {top.v pair.v hdmi_tx.v pattern.v primer25k.cst timing.sdc} { add_file [file normalize ../../src/$file] }
 set_option -top_module top
 set_option -verilog_std sysv2017
 set_option -use_sspi_as_gpio 1

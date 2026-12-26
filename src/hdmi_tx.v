@@ -9,16 +9,17 @@
 //   1st: a sound sample, or nothing      2nd: clock, picture or sound information
 module hdmi_tx #(
     parameter PICTURE_DELAY = 4,
-    // 128 x fs = pixel clock x N / CTS
-    parameter [19:0] N   = 20'd6144,
-    parameter [19:0] CTS = 20'd148750
+    // 128 x fs = pixel clock x N / cts
+    parameter [19:0] N = 20'd6144
 ) (
     input  wire        clk,
     input  wire        reset,
+    input  wire        restart,        // jump to the start of the last line of blanking
     input  wire        sound_on,       // 0: plain DVI, for finding out what a screen refuses
     output reg  [11:0] x,
     output reg  [10:0] y,
     input  wire [23:0] rgb,
+    input  wire [19:0] cts,
     input  wire        sample_strobe,  // one clock per sound sample
     input  wire [15:0] left,
     input  wire [15:0] right,
@@ -38,6 +39,9 @@ module hdmi_tx #(
         last_y <= y == V_TOTAL - 1;
         if (reset) begin
             x <= 0; y <= 0;
+        end else if (restart) begin
+            x <= 0; y <= V_TOTAL - 1;
+            last_x <= 1'b0;
         end else if (last_x) begin
             x <= 0;
             y <= last_y ? 11'd0 : y + 11'd1;
@@ -67,15 +71,16 @@ module hdmi_tx #(
     // ------------------------------------------------------------ sound samples
     // At most one sample a line: 48000 a second for 67500 lines.
     reg [15:0] left_held, right_held;
-    reg        sample_waiting;
+    reg        sample_new, sample_waiting;
     reg        load_first, load_second, prepare, taken;
     always @(posedge clk) begin
         prepare     <= x == H_ACTIVE;        // the packets of this line are chosen here...
-        load_first  <= x == I_DATA - 1;      // ...and enter the shift registers here
-        load_second <= x == I_DATA + 31;
+        load_first  <= x == I_DATA - 2;      // ...and enter the shift registers here
+        load_second <= x == I_DATA + 30;
         taken       <= prepare && sample_waiting;
+        sample_new  <= sample_strobe;        // one clock later: its parity must be ready too
         if (reset)              sample_waiting <= 1'b0;
-        else if (sample_strobe) sample_waiting <= 1'b1;
+        else if (sample_new)    sample_waiting <= 1'b1;
         else if (prepare)       sample_waiting <= 1'b0;
         if (sample_strobe) begin
             left_held  <= left;
@@ -119,7 +124,7 @@ module hdmi_tx #(
             second_sub1 <= 56'd0;
             if (is_clock) begin
                 second_head <= 24'h000001;
-                second_sub0 <= {N[7:0], N[15:8], 4'd0, N[19:16], CTS[7:0], CTS[15:8], 4'd0, CTS[19:16], 8'h00};
+                second_sub0 <= {N[7:0], N[15:8], 4'd0, N[19:16], cts[7:0], cts[15:8], 4'd0, cts[19:16], 8'h00};
             end else if (is_avi) begin       // RGB 0-255, 16:9, picture code 16
                 second_head <= 24'h0d0282;
                 second_sub0 <= {8'h00, 8'h00, 8'h10, 8'h08, 8'h28, 8'h10, AVI_SUM};
@@ -143,12 +148,21 @@ module hdmi_tx #(
     reg  [7:0]  head_ecc, ecc0, ecc1r, ecc3;
     reg  [4:0]  step;
     reg         head_tail, sub_tail;         // now sending the correction bytes
+    reg         load, second;                // the next packet is made ready well before it is loaded
+    reg  [23:0] next_head;
+    reg  [55:0] next_sub0, next_sub1, next_sub3;
     always @(posedge clk) begin
-        if (load_first || load_second) begin
-            head <= load_first ? first_head : second_head;
-            sub0 <= load_first ? first_sub  : second_sub0;
-            sub1 <= load_first ? 56'd0 : second_same ? second_sub0 : second_sub1;
-            sub3 <= load_first ? 56'd0 : second_same ? second_sub0 : 56'd0;
+        second    <= load || (second && !prepare);
+        next_head <= second ? second_head : first_head;
+        next_sub0 <= second ? second_sub0 : first_sub;
+        next_sub1 <= !second ? 56'd0 : second_same ? second_sub0 : second_sub1;
+        next_sub3 <= !second ? 56'd0 : second_same ? second_sub0 : 56'd0;
+        load      <= load_first || load_second;
+        if (load) begin
+            head <= next_head;
+            sub0 <= next_sub0;
+            sub1 <= next_sub1;
+            sub3 <= next_sub3;
             head_ecc <= 0; ecc0 <= 0; ecc1r <= 0; ecc3 <= 0;
             step <= 0; head_tail <= 0; sub_tail <= 0;
         end else begin

@@ -14,7 +14,7 @@ module bench;
     wire [11:0] x; wire [10:0] y; wire [23:0] rgb; wire strobe; wire [15:0] l, r;
     wire [9:0] t0, t1, t2;
     pattern pattern (clk, reset, x, y, rgb, strobe, l, r);
-    hdmi_tx tx (clk, reset, 1'b1, x, y, rgb, strobe, l, r, t0, t1, t2);
+    hdmi_tx tx (clk, reset, 1'b0, 1'b1, x, y, rgb, 20'd148750, strobe, l, r, t0, t1, t2);
     integer f, s, n;
     initial begin
         f = $fopen("wire.txt"); s = $fopen("sound.txt");

@@ -2,8 +2,8 @@
 
 1080p60 HDMI output **with sound** for the GameCube, on a Gowin GW5A-25 FPGA. [Version française](LISEZMOI.md)
 
-> **Early work. Nothing here has run on a real board yet, and nothing reads the console yet.**
-> Today this is a test picture with a beep, checked in simulation and by the Gowin tool. Do not buy parts or solder anything on the strength of it.
+> **Early work. Nothing here has run on a real board or with a real console yet.**
+> Everything below is checked in simulation and by the Gowin tool only. Do not buy parts or solder anything on the strength of it.
 
 ![The test picture](docs/test-picture.png)
 
@@ -17,17 +17,21 @@ The usual open-source HDMI mods for the GameCube output the console's own pictur
 |---|---|
 | HDMI 1080p60 transmitter with 48 kHz sound | works in simulation |
 | Test on a Sipeed Tang Primer 25K | waiting for the board |
-| Read the picture and sound of the GameCube digital port | to do |
-| Enlarge 480p to 1080p | to do |
+| Read the picture and sound of the GameCube digital port (480p) | works in simulation |
+| Enlarge 480p to 1080p, in step with the console | works in simulation |
+| Choose the pins and connect a real console | to do |
 | Clean 480i, board to fit in the console | to do |
 
 What was checked:
 
 - The signal is read back by a separate decoder ([test/check.py](test/check.py)): timing, picture, balance of ones and zeros, correction codes, every sound sample.
 - The whole design runs with Gowin's own models of the clock block and serial outputs.
-- Gowin tool V1.9.11.03 Education: 160 MHz (chip revision A) and 173 MHz (revision B), 148.75 needed. 4 % of the chip is used.
+- A simulated console ([test/console.py](test/console.py)) sends a 480p picture and sound as the real port does. The screen side is compared with a picture worked out separately: every point is right, within 1.3 % of rounding, and no sound sample is lost.
+- Gowin tool V1.9.11.03 Education, for the whole chip: 172 MHz (chip revision A) and 178 MHz (revision B), 148.4 needed. It uses about 5 % of the logic and 58 % of the memory.
 
-Known doubt: the clock multiplier is 14.875, and the Gowin speed report ignores the decimal part. The spare version (`whole`) uses 15 instead: 150 MHz, 1 % fast, which is outside the HDMI tolerance of 0.5 %.
+How it works: each point is doubled in width (720 to 1440). In height, 9 lines are made from 4 rows and only 3 of them are a mix, so the picture stays sharp. The screen's clock is made from the console's 54 MHz (× 250 / 91), so both pictures last exactly as long: standard 1080p at 59.94 Hz, no skipped picture, and less than 1 ms of delay.
+
+Known doubt: these clocks use decimal settings, which the Gowin speed report ignores. In the test picture the multiplier is 14.875. The spare version (`whole`) uses 15 instead: 150 MHz, 1 % fast, which is outside the HDMI tolerance of 0.5 %.
 
 ## Beyond 1080p
 
@@ -39,8 +43,8 @@ Calculated, not tried. The chip's data sheet allows up to 2.0 Gbit/s on each out
 | 1920×1440 (4:3) | about 1.78 Gbit/s | possible on paper |
 | 2560×1440 | about 2.42 Gbit/s | no |
 
-- **1920×1440** suits a console whose picture is mostly 4:3: 1440 is exactly 3 × 480, so every line is simply tripled, where 1080p needs some smoothing (× 2.25). It is not a standard television mode, so many screens may refuse it. The logic would have to reach about 178 MHz, above the 160 to 173 MHz of today.
-- **2560×1440** needs a separate HDMI transmitter chip, such as the MS7210, and a custom board. We have not found public documentation for its registers.
+- **1920×1440** suits a console whose picture is mostly 4:3: 1440 is exactly 3 × 480, so every line is simply tripled, where 1080p needs some smoothing (× 2.25). It is not a standard television mode, so many screens may refuse it. The logic would have to reach about 178 MHz; today it reaches 172 to 178 MHz.
+- **2560×1440** needs a separate HDMI transmitter chip, such as the MS7210, and a custom board. We have not found its official documentation, but a public [Linux driver](https://github.com/avmwww/ms7210-linux-driver) shows how it is set up.
 
 Neither adds detail: the console still draws 480 lines. 1080p comes first; the enlarging step is planned with an adjustable size, so that 1920×1440 can be tried later on the same board.
 
@@ -58,6 +62,7 @@ With [GOWIN EDA Education](https://www.gowinsemi.com/en/support/download_eda/), 
 ```
 gw_sh tools/gowin.tcl A          # or B, the revision of the chip
 gw_sh tools/gowin.tcl A whole    # spare version
+gw_sh tools/gowin_cube.tcl A     # the whole chip with the console side: speed and room only, no pins yet
 ```
 
 The file is `build/image1080p_A/impl/pnr/image1080p_A.fs`.

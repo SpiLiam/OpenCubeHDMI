@@ -5,6 +5,8 @@
 import sys
 import numpy as np
 
+console = "console" in sys.argv          # the signal comes from bench_cube, else from bench
+
 raw = np.array([int(line, 16) for line in open("wire.txt")], dtype=np.int64)
 lanes = [raw & 0x3FF, (raw >> 12) & 0x3FF, (raw >> 24) & 0x3FF]
 CONTROL = {0b1101010100: 0, 0b0010101011: 1, 0b0101010100: 2, 0b1010101011: 3}
@@ -74,8 +76,11 @@ rows = [first + 2200 * r for r in range(1080)]
 if rows[-1] + 1920 <= n:
     picture = np.stack([np.stack([color[lanes[k][s:s + 1920]] for k in (2, 1, 0)], axis=-1) for s in rows]).astype(np.uint8)
     check(len(picture) == 1080, "1080 lines of 1920 pixels")
-    check((picture[0] == 255).all() and (picture[-1] == 255).all() and (picture[:, 0] == 255).all() and (picture[:, -1] == 255).all(), "white border on the four sides")
-    check([tuple(picture[100, 120 + 240 * b] // 255) for b in range(8)] ==
+    if console:
+        gap = np.abs(picture - np.load("expected.npy"))
+        check(gap.max() <= 4, f"every point as expected, within {gap.max():.1f} of 255 (mean {gap.mean():.2f})")
+    else: check((picture[0] == 255).all() and (picture[-1] == 255).all() and (picture[:, 0] == 255).all() and (picture[:, -1] == 255).all(), "white border on the four sides")
+    if not console: check([tuple(picture[100, 120 + 240 * b] // 255) for b in range(8)] ==
           [(1, 1, 1), (1, 1, 0), (0, 1, 1), (0, 1, 0), (1, 0, 1), (1, 0, 0), (0, 0, 1), (0, 0, 0)], "colour bars")
     header = f"P6 1920 1080 255\n".encode()
     open("picture.ppm", "wb").write(header + picture.tobytes())
@@ -121,9 +126,11 @@ for at in islands:
             print("     information packet %02x:" % hb[0], " ".join("%02x" % v for v in data[:14]))
 check(wrong == 0, f"every packet: correction codes, sums and parity ({kinds})")
 sent = [tuple(int(v, 16) for v in line.split()) for line in open("sound.txt")]
-check(samples == sent[:len(samples)] and len(sent) - len(samples) <= 2, f"{len(samples)} sound samples, none lost or repeated")
-check(set(clocks) == {(148750, 6144)}, "sound clock figures")
-rate = len(sent) / (n / 148.75e6)
+skip = sent.index(samples[0]) if console and samples[0] in sent else 0
+check(samples == sent[skip:skip + len(samples)] and (console or len(sent) - len(samples) <= 2), f"{len(samples)} sound samples, none lost or repeated")
+if console: check(all(abs(c - 148351.6) < 3 and k == 6144 for c, k in clocks), f"sound clock figures {sorted(set(clocks))}")
+else: check(set(clocks) == {(148750, 6144)}, "sound clock figures")
+rate = len(samples) / (n / 148.3516e6) if console else len(sent) / (n / 148.75e6)
 check(abs(rate - 48000) < 60, f"{rate:.0f} samples a second")
 check(all(l == r == (f in (2, 25, 33)) for f, l, r in status) and len({f for f, _, _ in status}) == 192, "channel status over 192 samples")
 check(0x82 in kinds and 0x84 in kinds, "picture and sound information present")
