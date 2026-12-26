@@ -41,7 +41,7 @@ module top (
     wire [15:0] left, right;
     wire [9:0]  word [0:2];
     pattern pattern (clk, reset, x, y, rgb, strobe, left, right);
-    hdmi_tx tx (clk, reset, 1'b0, !pressed[1], x, y, rgb, 20'd148750, strobe, left, right, word[0], word[1], word[2]);
+    hdmi_tx tx (clk, reset, 12'd2200, 11'd1125, 5'd0, 1'b0, 1'b0, !pressed[1], x, y, rgb, 20'd148750, strobe, left, right, word[0], word[1], word[2]);
 
     genvar i;
     generate

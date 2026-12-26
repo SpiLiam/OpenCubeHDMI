@@ -1,11 +1,14 @@
 # SPDX-FileCopyrightText: 2026 SpiLiam
 # SPDX-License-Identifier: CERN-OHL-S-2.0
 # Source: https://github.com/SpiLiam/OpenCubeHDMI
-"""Decodes the wire as a television would, from the HDMI rules alone, and checks everything."""
+"""Decodes the wire as a television would, from the HDMI rules alone, and checks everything. check.py [MODE]"""
 import sys
 import numpy as np
+from modes import MODES
 
-console = "console" in sys.argv          # the signal comes from bench_cube, else from bench
+console = len(sys.argv) > 1              # the signal comes from bench_cube, else from bench
+mode = MODES[sys.argv[1] if console else "480p"]
+H, V, REMAINDER = mode.h, mode.v, mode.remainder
 
 raw = np.array([int(line, 16) for line in open("wire.txt")], dtype=np.int64)
 lanes = [raw & 0x3FF, (raw >> 12) & 0x3FF, (raw >> 24) & 0x3FF]
@@ -63,20 +66,22 @@ check(bad == 0, f"periods, preambles and guards ({len(starts)} picture lines, {l
 sync = np.where(control, c[0], np.where(kind == 2, terc[lanes[0]] & 3, 0))
 hs = sync & 1; vs = sync >> 1 & 1
 rise = np.flatnonzero((hs[1:] == 1) & (hs[:-1] == 0)) + 1; fall = np.flatnonzero((hs[1:] == 0) & (hs[:-1] == 1)) + 1
-check(set(np.diff(rise)) == {2200}, "2200 clocks a line")
+check(set(np.diff(rise)) <= ({H, H + 1} if REMAINDER > 1 else {H}), f"{H} clocks a line, or one more")
 check(set(fall[1:] - rise[:len(fall) - 1]) <= {44} or set((fall - rise[:len(fall)])[:-1]) == {44}, "44 clocks of horizontal sync")
 vrise = np.flatnonzero((vs[1:] == 1) & (vs[:-1] == 0)) + 1; vfall = np.flatnonzero((vs[1:] == 0) & (vs[:-1] == 1)) + 1
-check(set(np.diff(vrise)) == {2200 * 1125}, "1125 lines a picture")
-check(set(vfall - vrise[:len(vfall)]) == {2200 * 5} and set(vrise) <= set(rise), "5 lines of vertical sync, starting with the horizontal one")
+pictures = np.diff(vrise)
+check(len(pictures) and all(abs(pictures - H * V - REMAINDER) < 2.5), f"{V} lines a picture, plus {[int(p) - H * V for p in pictures]} clocks for {REMAINDER:.2f}")
+check(set(vfall - vrise[:len(vfall)]) == {H * 5} and set(vrise) <= set(rise), "5 lines of vertical sync, starting with the horizontal one")
 starts = np.array(starts)
-check(all((r - s) % 2200 == 2008 for r, s in zip(rise[5:900], starts[5:900])), "picture placed 2008 clocks before the sync")
+following = np.searchsorted(rise, starts[:-1])
+check(all(rise[following] - starts[:-1] == H - 192), f"picture placed {H - 192} clocks before the sync")
 
-seconds = starts[np.flatnonzero(np.diff(starts) > 2200) + 1]
+seconds = starts[np.flatnonzero(np.diff(starts) > H + 1) + 1]
 tops = [starts[0], seconds[0]] if console else [seconds[0]]
 expected = np.load("expected.npy") if console else None
 order = []
 for first in tops:
-    rows = [first + 2200 * r for r in range(1080)]
+    rows = [first + H * r for r in range(1080)]
     if rows[-1] + 1920 > n: check(False, "a whole picture"); continue
     picture = np.stack([np.stack([color[lanes[k][s:s + 1920]] for k in (2, 1, 0)], axis=-1) for s in rows]).astype(np.uint8)
     open("picture%d.ppm" % len(order), "wb").write(b"P6 1920 1080 255\n" + picture.tobytes())
@@ -100,7 +105,7 @@ def ecc(bits):
     e = 0
     for b in bits: e = (e >> 1) ^ (0x83 if (e ^ b) & 1 else 0)
     return e
-kinds = {}; samples = []; wrong = 0; frame = None; status = []; clocks = []
+kinds = {}; samples = []; wrong = 0; frame = None; status = []; clocks = []; codes = set()
 for at in islands:
     if at + 64 > n: break
     words = [terc[l[at:at + 64]] for l in lanes]
@@ -129,6 +134,7 @@ for at in islands:
         if hb[0] in (0x82, 0x84):
             data = [v for s in body for v in s]
             if (sum(hb) + sum(data[:hb[2] + 1])) & 255: wrong += 1
+            if hb[0] == 0x82: codes.add(data[4])
             print("     information packet %02x:" % hb[0], " ".join("%02x" % v for v in data[:14]))
 check(wrong == 0, f"every packet: correction codes, sums and parity ({kinds})")
 sent = [tuple(int(v, 16) for v in line.split()) for line in open("sound.txt")]
@@ -139,5 +145,5 @@ else: check(set(clocks) == {(148750, 6144)}, "sound clock figures")
 rate = len(samples) / (n / 148.3516e6) if console else len(sent) / (n / 148.75e6)
 check(abs(rate - 48000) < 60, f"{rate:.0f} samples a second")
 check(all(l == r == (f in (2, 25, 33)) for f, l, r in status) and len({f for f, _, _ in status}) == 192, "channel status over 192 samples")
-check(0x82 in kinds and 0x84 in kinds, "picture and sound information present")
+check(0x82 in kinds and 0x84 in kinds and codes == {mode.code}, f"picture and sound information present, picture code {codes}")
 sys.exit(bool(problems))

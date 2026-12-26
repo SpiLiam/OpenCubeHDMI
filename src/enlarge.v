@@ -1,16 +1,15 @@
 // SPDX-FileCopyrightText: 2026 SpiLiam
 // SPDX-License-Identifier: CERN-OHL-S-2.0
 // Source: https://github.com/SpiLiam/OpenCubeHDMI
-// 720x480, or the 720x240 of a field, to 1440x1080, in the middle of a 1920x1080 picture.
+// 720 points by 576, 480, 288 or 240 rows to 1440x1080, in the middle of a 1920x1080 picture.
 //
-// Width: every point twice. Height: 9 lines out of 4 rows. A line that falls inside one row is that row; one that lies
-// across two is their mix, by the share of each (3 lines of 9). `smooth` mixes on every line instead, for smoother edges.
+// Width: every point twice. Height, for 480 rows: 9 lines out of 4 rows. A line that falls inside one row is that row;
+// one that lies across two is their mix, by the share of each (3 lines of 9). `smooth` mixes on every line instead, by
+// distance, for smoother edges. A field has every other row: it is always mixed by distance, and the lower field is
+// placed half a row lower, so that still pictures stand still.
 //
-// A field has every other row. Its 9 lines come from 2 rows, always as a mix by distance, and the lower field is placed
-// half a row lower: still pictures stand still.
-//
-// The rows come in a little faster than they leave: 24 rows of lead at the bottom (12 in a field), so 32 rows of memory are enough and
-// the picture is late by less than 1 ms.
+// The rows come in a little faster than they leave: 25 rows of lead at the bottom at most, so 32 rows of memory are
+// enough and the picture is late by less than 1 ms.
 module enlarge #(
     parameter PICTURE_DELAY = 4         // rgb answers this many clocks after x and y
 ) (
@@ -23,13 +22,13 @@ module enlarge #(
     input  wire        clk,
     input  wire        shown,           // 0: no usable picture, plain dark blue
     input  wire        smooth,
-    input  wire        interlaced,      // of the picture that comes in, from the console's clock
-    input  wire        lower,
+    input  wire        pal, fast, interlaced, lower,    // of the picture that comes in: see cube_port
+    input  wire [10:0] v_total,
     input  wire [11:0] x,
     input  wire [10:0] y,
     output reg  [23:0] rgb
 );
-    localparam LEFT = 240, WIDTH = 1440, H_TOTAL = 2200, V_TOTAL = 1125;
+    localparam LEFT = 240, WIDTH = 1440;
     localparam FETCH = LEFT + PICTURE_DELAY - 19;   // 19 clocks from there to rgb
 
     // ------------------------------------------------------------ memory: even rows, odd rows
@@ -47,51 +46,61 @@ module enlarge #(
     end
 
     // ------------------------------------------------------------ which rows, once a line
+    // Places are counted in rows / 180, from the middle of row 0. A line is 4 x size of them: size is 1/24 of the rows.
     // Row -1 and the row after the last one do not exist: they get no weight.
-    reg [3:0] phase;                    // line, modulo 9
-    reg [8:0] upper;                    // the upper of the two rows, from -1
-    reg [4:0] weight, wanted;           // of the lower row, in 16ths
-    reg [4:0] even_row, odd_row;
-    reg       turn, next_first, up, swap, above_all, below_all;
-    reg [1:0] interlaced_in, lower_in;
-    reg       field, field_lower;       // what is being shown
+    reg [9:0]  upper;                   // the upper of the two rows, from -1
+    reg [7:0]  place;                   // how far below it
+    reg [8:0]  next_place;
+    reg [4:0]  size;
+    reg [8:0]  first_place;
+    reg [9:0]  last_row;
+    reg [4:0]  weight;                  // of the lower row, in 16ths
+    reg [4:0]  even_row, odd_row;
+    reg        turn, next_first, swap, above_all, below_all, sharp;
+    reg [3:0]  now0, now, held;         // what comes in, what is being shown
+    wire       field = held[1];
+    reg signed [9:0]  across;
+    reg signed [20:0] by_share, by_distance, share_sharp, share_smooth;
+    reg [9:0]  share_size;
     always @(posedge clk) begin
-        interlaced_in <= {interlaced_in[0], interlaced};
-        lower_in      <= {lower_in[0], lower};
-        if (y == 11'd1100) begin field <= interlaced_in[1]; field_lower <= lower_in[1]; end
+        now0 <= {pal, fast, interlaced, lower};
+        now  <= now0;
+        if (y == 11'd1100) held <= now;
+        case (held[3:2])
+            2'b00: begin size <= 5'd10; share_size <= 10'd410; last_row <= 10'd239; end
+            2'b01: begin size <= 5'd20; share_size <= 10'd205; last_row <= 10'd479; end
+            2'b10: begin size <= 5'd12; share_size <= 10'd341; last_row <= 10'd287; end
+            2'b11: begin size <= 5'd24; share_size <= 10'd171; last_row <= 10'd575; end
+        endcase
+        first_place <= 9'd180 + {3'd0, size, 1'b0} - (!field ? 9'd90 : held[0] ? 9'd135 : 9'd45);
+        sharp       <= !field && !smooth;
 
         turn       <= x == LEFT + WIDTH + 40;
-        next_first <= y == V_TOTAL - 1;
-        up         <= !field ? phase == 0 || phase == 2 || phase == 5 || phase == 7
-                    : field_lower ? phase == 2 || phase == 7 : phase == 0 || phase == 5;
+        next_first <= y == v_total - 11'd1;
+        next_place <= {1'b0, place} + {2'd0, size, 2'b00};
         if (turn) begin
-            phase <= next_first || phase == 4'd8 ? 4'd0 : phase + 4'd1;
-            upper <= next_first ? 9'd511 : upper + {8'd0, up};
+            if (next_first) begin
+                upper <= 10'd1023;
+                place <= first_place[7:0];
+            end else if (next_place >= 9'd180) begin
+                upper <= upper + 10'd1;
+                place <= next_place - 9'd180;
+            end else
+                place <= next_place[7:0];
         end
-        case ({field, field ? field_lower : smooth, phase})
-            {2'b00, 4'd0}: wanted <= 5'd16; {2'b00, 4'd1}: wanted <= 5'd0;  {2'b00, 4'd2}: wanted <= 5'd12;
-            {2'b00, 4'd3}: wanted <= 5'd0;  {2'b00, 4'd4}: wanted <= 5'd8;  {2'b00, 4'd5}: wanted <= 5'd16;
-            {2'b00, 4'd6}: wanted <= 5'd4;  {2'b00, 4'd7}: wanted <= 5'd16; {2'b00, 4'd8}: wanted <= 5'd0;
-
-            {2'b01, 4'd0}: wanted <= 5'd12; {2'b01, 4'd1}: wanted <= 5'd3;  {2'b01, 4'd2}: wanted <= 5'd10;
-            {2'b01, 4'd3}: wanted <= 5'd1;  {2'b01, 4'd4}: wanted <= 5'd8;  {2'b01, 4'd5}: wanted <= 5'd15;
-            {2'b01, 4'd6}: wanted <= 5'd6;  {2'b01, 4'd7}: wanted <= 5'd13; {2'b01, 4'd8}: wanted <= 5'd4;
-
-            {2'b10, 4'd0}: wanted <= 5'd14; {2'b10, 4'd1}: wanted <= 5'd1;  {2'b10, 4'd2}: wanted <= 5'd5;
-            {2'b10, 4'd3}: wanted <= 5'd8;  {2'b10, 4'd4}: wanted <= 5'd12; {2'b10, 4'd5}: wanted <= 5'd16;
-            {2'b10, 4'd6}: wanted <= 5'd3;  {2'b10, 4'd7}: wanted <= 5'd7;  {2'b10, 4'd8}: wanted <= 5'd10;
-
-            {2'b11, 4'd0}: wanted <= 5'd6;  {2'b11, 4'd1}: wanted <= 5'd9;  {2'b11, 4'd2}: wanted <= 5'd13;
-            {2'b11, 4'd3}: wanted <= 5'd0;  {2'b11, 4'd4}: wanted <= 5'd4;  {2'b11, 4'd5}: wanted <= 5'd8;
-            {2'b11, 4'd6}: wanted <= 5'd11; {2'b11, 4'd7}: wanted <= 5'd15; {2'b11, 4'd8}: wanted <= 5'd2;
-            default:       wanted <= 5'd0;
-        endcase
-        above_all <= upper == 9'd511;
-        below_all <= upper == (field ? 9'd239 : 9'd479);
-        weight    <= above_all ? 5'd16 : below_all ? 5'd0 : wanted;
-        swap      <= upper[0];
-        even_row  <= upper[0] ? upper[4:0] + 5'd1 : upper[4:0];
-        odd_row   <= upper[0] ? upper[4:0] : upper[4:0] + 5'd1;
+        // the lower row's share of a line as high as 4 x size, or by distance
+        across       <= $signed({2'b00, place}) + $signed({4'd0, size, 1'b0}) - 10'sd90;
+        by_share     <= across * $signed({1'b0, share_size});
+        by_distance  <= $signed({1'b0, place}) * 8'sd91;
+        share_sharp  <= by_share + 21'sd512;
+        share_smooth <= by_distance + 21'sd512;
+        above_all    <= upper == 10'd1023;
+        below_all    <= upper == last_row;
+        weight       <= above_all ? 5'd16 : below_all ? 5'd0 : !sharp ? share_smooth[14:10]
+                      : share_sharp[20] ? 5'd0 : |share_sharp[19:14] ? 5'd16 : share_sharp[14:10];
+        swap         <= upper[0];
+        even_row     <= upper[0] ? upper[4:0] + 5'd1 : upper[4:0];
+        odd_row      <= upper[0] ? upper[4:0] : upper[4:0] + 5'd1;
     end
 
     // ------------------------------------------------------------ read two rows, mix them

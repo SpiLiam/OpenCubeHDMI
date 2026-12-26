@@ -3,14 +3,15 @@
 // Source: https://github.com/SpiLiam/OpenCubeHDMI
 // Reads the GameCube digital port, in the console's own 54 MHz clock.
 //
-// Each picture point is a brightness when `csel` changes, then a color (blue-ish while csel is 0, red-ish while it is 1):
-// two bytes in 480p, four in 480i, where the color is the third. A brightness of 0 means blanking, and the color then
-// holds flags: bit 4 and bit 5 are the horizontal and vertical syncs, 0 when active; bit 0 is 1 in 480p. Format as
-// documented by the GCVideo project.
+// Each picture point is a brightness when `csel` changes, then a color (blue-ish while csel is 0, red-ish while it is
+// 1): two bytes in 480p and 576p, four in the other modes, where the color is the third. A brightness of 0 means
+// blanking, and the color then holds flags: bit 4 and bit 5 are the horizontal and vertical syncs, 0 when active; bit 0
+// is 1 with two bytes a point. Format as documented by the GCVideo project.
 //
-// Two modes, which last equally long: 480p, 858 points by 525 lines, and the fields of 480i, 858 points by 262 1/2
-// lines. The 720x480 or 720x240 points that count are found from the syncs, not from the blanking, because games blank
-// more or less of the picture.
+//   858 points a line:  480p 525 lines    480i 262 1/2 lines a field    240p 263 lines
+//   864 points a line:  576p 625 lines    576i 312 1/2 lines a field    288p 312 lines
+// The 720 points and the rows that count are found from the syncs, not from the blanking, because games blank more or
+// less of the picture. Their places come from the timing tables of libogc2.
 module cube_port (
     input  wire        clk54,
     input  wire [7:0]  data,
@@ -20,7 +21,9 @@ module cube_port (
     output reg  [9:0]  write_column,
     output reg  [15:0] write_point,     // brightness, color
     output reg         started,         // changes once a good picture or field, when its first two rows are in
-    output reg         interlaced,      // these two are set 18 lines before
+    output reg         pal,             // these four are set 18 lines before: 576 or 288 rows, not 480 or 240
+    output reg         fast,            // 576 or 480 rows at once
+    output reg         interlaced,
     output reg         lower            // the field whose rows lie half a row lower
 );
     initial started = 0;
@@ -53,33 +56,37 @@ module cube_port (
 
     // ------------------------------------------------------------ where we are
     reg [9:0] h, line, last_line;
-    reg       hs, vs, progressive, seen_vs, regular, good, below;
-    wire      blank   = point_y == 8'd0;
-    wire      hs_now  = blank ? !point_c[4] : hs;
-    wire      vs_now  = blank ? !point_c[5] : vs;
-    wire      hs_rise = hs_now && !hs;
-    // A field whose vertical sync starts in the middle of a line lies half a row lower.
-    wire      middle    = !hs_rise && h >= 10'd214 && h < 10'd643;
-    wire      below_now = vs_now && !vs ? middle : below;
+    reg       hs, vs, progressive, seen_vs, regular, good;
+    reg       middle, middle_field;     // the vertical sync starts in the middle of a line: every other time when interlaced
+    wire      blank      = point_y == 8'd0;
+    wire      hs_now     = blank ? !point_c[4] : hs;
+    wire      vs_now     = blank ? !point_c[5] : vs;
+    wire      hs_rise    = hs_now && !hs;
+    wire      middle_now = vs_now && !vs ? !hs_rise && h >= 10'd214 && h < 10'd646 : middle;
+    wire      long_line  = h == 10'd863;
+    wire      weave      = !progressive && middle_now != middle_field;
     always @(posedge clk54) begin
-        last_line <= progressive ? 10'd524 : lower ? 10'd261 : 10'd262;
+        last_line <= fast ? (pal ? 10'd624 : 10'd524) : (pal ? 10'd312 : 10'd262) - {9'd0, middle_field};
         if (point) begin
-            hs    <= hs_now;
-            vs    <= vs_now;
-            below <= below_now;
+            hs     <= hs_now;
+            vs     <= vs_now;
+            middle <= middle_now;
             if (blank) progressive <= point_c[0];
-            h     <= hs_rise ? 10'd0 : h != 10'd1023 ? h + 10'd1 : h;   // of the point just before, until the next one
+            h      <= hs_rise ? 10'd0 : h != 10'd1023 ? h + 10'd1 : h;  // of the point just before, until the next one
             if (!vs_now) seen_vs <= 1'b0;
             if (progressive ? !point_fast : !point_slow) regular <= 1'b0;
             if (hs_rise) begin
-                if (h != 10'd857) regular <= 1'b0;
+                if (pal ? !long_line : h != 10'd857) regular <= 1'b0;
                 if (vs_now && !seen_vs) begin
-                    seen_vs    <= 1'b1;
-                    line       <= 10'd0;
-                    good       <= regular && line == last_line && interlaced == !progressive;
-                    regular    <= 1'b1;
-                    interlaced <= !progressive;
-                    lower      <= !progressive && below_now;
+                    seen_vs      <= 1'b1;
+                    line         <= 10'd0;
+                    good         <= regular && line == last_line && interlaced == weave && fast == progressive && pal == long_line;
+                    regular      <= 1'b1;
+                    pal          <= long_line;
+                    fast         <= progressive;
+                    interlaced   <= weave;
+                    middle_field <= middle_now;
+                    lower        <= weave && middle_now != long_line;
                 end else if (line != 10'd1023)
                     line <= line + 10'd1;
             end
@@ -88,13 +95,15 @@ module cube_port (
 
     // ------------------------------------------------------------ the rows that count
     // Two points share one blue and one red: a row starts on a blue one.
-    reg [9:0] column, row;
+    reg [9:0] column, row, first_point, first_row;
     reg       in_row, row_counts, begins;
     always @(posedge clk54) begin
-        write      <= 1'b0;
-        begins     <= interlaced ? h == 10'd117 || h == 10'd118 : h == 10'd120 || h == 10'd121;  // the point before
-        row        <= line - (interlaced ? 10'd18 : 10'd36);
-        row_counts <= interlaced ? line >= 10'd18 && line < 10'd258 : line >= 10'd36 && line < 10'd516;
+        write       <= 1'b0;
+        first_point <= pal ? 10'd132 : fast ? 10'd122 : 10'd119;
+        first_row   <= pal ? (fast ? 10'd44 : 10'd22 - {9'd0, middle_field}) : fast ? 10'd36 : 10'd18;
+        begins      <= h == first_point - 10'd1 || h == first_point - 10'd2;     // h is still that of the point before
+        row         <= line - first_row;
+        row_counts  <= row < (pal ? (fast ? 10'd576 : 10'd288) : fast ? 10'd480 : 10'd240);
         if (point) begin
             if (hs_rise) in_row <= 1'b0;
             else if (!in_row && begins && point_blue && row_counts) begin

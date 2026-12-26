@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 SpiLiam
 // SPDX-License-Identifier: CERN-OHL-S-2.0
 // Source: https://github.com/SpiLiam/OpenCubeHDMI
-// HDMI transmitter for 1920x1080 at 60 Hz with stereo sound, in small pipelined
+// HDMI transmitter for 1920x1080 at 50 or 60 Hz with stereo sound, in small pipelined
 // steps so that it holds 148.5 MHz in a Gowin GW5A.
 //
 // The picture source sees (x, y) and must answer with rgb PICTURE_DELAY clocks
@@ -14,6 +14,10 @@ module hdmi_tx #(
 ) (
     input  wire        clk,
     input  wire        reset,
+    input  wire [11:0] h_total,        // clocks a line: 2200 at 60 Hz, 2640 at 50, or a little off
+    input  wire [10:0] v_total,        // lines a picture: 1125
+    input  wire [4:0]  extra,          // so many lines of blanking last one clock more, to keep in step with a source
+    input  wire        fifty,          // what to tell the screen: 50 Hz
     input  wire        restart,        // jump to the start of the last line of blanking
     input  wire        sound_on,       // 0: plain DVI, for finding out what a screen refuses
     output reg  [11:0] x,
@@ -27,20 +31,27 @@ module hdmi_tx #(
     output wire [9:0]  tmds1,
     output wire [9:0]  tmds2
 );
-    localparam H_ACTIVE = 1920, H_TOTAL = 2200, H_SYNC = 2008, H_SYNC_END = 2052;
-    localparam V_ACTIVE = 1080, V_TOTAL = 1125, V_SYNC = 1084, V_SYNC_END = 1089;
+    localparam H_ACTIVE = 1920;
+    localparam V_ACTIVE = 1080, V_SYNC = 1084, V_SYNC_END = 1089;
     // data island: preamble 8, guard 2, two packets of 32, guard 2
     localparam I_PREAMBLE = 1928, I_GUARD = 1936, I_DATA = 1938, I_GUARD2 = 2002, I_END = 2004;
 
     // ------------------------------------------------------------ position
-    reg last_x, last_y;
+    reg        last_x, last_y, longer;
+    reg [11:0] h_end, h_sync, h_sync_end, h_pre, h_guard;
     always @(posedge clk) begin
-        last_x <= x == H_TOTAL - 2;
-        last_y <= y == V_TOTAL - 1;
+        h_sync     <= h_total - 12'd192;
+        h_sync_end <= h_total - 12'd148;
+        h_pre      <= h_total - 12'd10;
+        h_guard    <= h_total - 12'd2;
+        longer     <= y >= 11'd1090 && y < 11'd1090 + {6'd0, extra};
+        h_end      <= longer ? h_total - 12'd1 : h_total - 12'd2;
+        last_x     <= x == h_end;
+        last_y     <= y == v_total - 11'd1;
         if (reset) begin
             x <= 0; y <= 0;
         end else if (restart) begin
-            x <= 0; y <= V_TOTAL - 1;
+            x <= 0; y <= v_total - 11'd1;
             last_x <= 1'b0;
         end else if (last_x) begin
             x <= 0;
@@ -55,12 +66,12 @@ module hdmi_tx #(
     always @(posedge clk) begin
         next_line_active <= last_y || y < V_ACTIVE - 1;
         if (reset) vs_line <= 1'b0;
-        else if (x == H_SYNC - 1) vs_line <= y >= V_SYNC && y < V_SYNC_END;  // changes with the horizontal sync
-        hs           <= x >= H_SYNC && x < H_SYNC_END;
+        else if (x == h_sync - 12'd1) vs_line <= y >= V_SYNC && y < V_SYNC_END;  // changes with the horizontal sync
+        hs           <= x >= h_sync && x < h_sync_end;
         vs           <= vs_line;
         active       <= x < H_ACTIVE && y < V_ACTIVE;
-        video_pre    <= x >= H_TOTAL - 10 && x < H_TOTAL - 2 && next_line_active;
-        video_guard  <= x >= H_TOTAL - 2 && next_line_active;
+        video_pre    <= x >= h_pre && x < h_guard && next_line_active;
+        video_guard  <= x >= h_guard && next_line_active;
         island_pre   <= x >= I_PREAMBLE && x < I_GUARD;
         island_guard <= (x >= I_GUARD && x < I_DATA) || (x >= I_GUARD2 && x < I_END);
         island       <= x >= I_DATA && x < I_GUARD2;
@@ -125,9 +136,9 @@ module hdmi_tx #(
             if (is_clock) begin
                 second_head <= 24'h000001;
                 second_sub0 <= {N[7:0], N[15:8], 4'd0, N[19:16], cts[7:0], cts[15:8], 4'd0, cts[19:16], 8'h00};
-            end else if (is_avi) begin       // RGB 0-255, 16:9, picture code 16
+            end else if (is_avi) begin       // RGB 0-255, 16:9, picture code 16 or 31
                 second_head <= 24'h0d0282;
-                second_sub0 <= {8'h00, 8'h00, 8'h10, 8'h08, 8'h28, 8'h10, AVI_SUM};
+                second_sub0 <= {8'h00, 8'h00, fifty ? 8'h1f : 8'h10, 8'h08, 8'h28, 8'h10, fifty ? AVI_SUM - 8'd15 : AVI_SUM};
             end else if (is_sound_info) begin // two channels
                 second_head <= 24'h0a0184;
                 second_sub0 <= {40'd0, 8'h01, SND_SUM};
