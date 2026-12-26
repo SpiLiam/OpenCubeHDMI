@@ -1,17 +1,12 @@
 // SPDX-FileCopyrightText: 2026 SpiLiam
 // SPDX-License-Identifier: CERN-OHL-S-2.0
 // Source: https://github.com/SpiLiam/OpenCubeHDMI
-// 720 points by 576, 480, 288 or 240 rows to 1440x1080, in the middle of a 1920x1080 picture.
-//
-// Width: every point twice. Height, for 480 rows: 9 lines out of 4 rows. A line that falls inside one row is that row;
-// one that lies across two is their mix, by the share of each (3 lines of 9). `smooth` mixes on every line instead, by
-// distance, for smoother edges. A field has every other row: it is always mixed by distance, and the lower field is
-// placed half a row lower, so that still pictures stand still.
-//
-// The rows come in a little faster than they leave: 25 rows of lead at the bottom at most, so 32 rows of memory are
-// enough and the picture is late by less than 1 ms.
+// 720 points by 576, 480, 288 or 240 rows to 720p (4:3/16:9), 1080p (4:3/16:9), or 1440p (4:3/16:9 AVI).
+// Features: 12x 1024x16 SDPB line buffers per half (24 BSRAMs total), windowed 5-direction virtual-midline
+// ELA deinterlacing (0 extra DSP/BSRAM), CRISP mode (4-tap Catmull-Rom chroma + halo-free adaptive Y),
+// 9-bit BT.601 Full/TV-Limited RGB matrix, phase-locked bloom-preserving CRT scanlines, and BARS/GRID test patterns.
 module enlarge #(
-    parameter PICTURE_DELAY = 4         // rgb answers this many clocks after x and y
+    parameter PICTURE_DELAY = 37        // rgb answers this many clocks after x and y: not to be changed
 ) (
     input  wire        clk54,           // from cube_port
     input  wire        write,
@@ -20,78 +15,194 @@ module enlarge #(
     input  wire [15:0] write_point,
 
     input  wire        clk,
-    input  wire        shown,           // 0: no usable picture, plain dark blue
-    input  wire        smooth,
+    input  wire        shown,           // 0: no usable picture, plain dark blue (unless test_pat != 0)
+    input  wire        wide,            // 0: 4:3, 1: 16:9 widescreen
+    input  wire [1:0]  edge_mode,       // 0: SHARP, 1: SMOOTH, 2: CRISP
+    input  wire [1:0]  scan_mode,       // 0: OFF, 1: LOW, 2: MED, 3: HIGH
+    input  wire        deint_ela,       // 0: BOB, 1: 5-dir windowed ELA (480i/576i)
+    input  wire        tv_range,        // 0: Full 0-255, 1: TV Limited 16-235
+    input  wire [1:0]  test_pat,        // 0: OFF, 1: BARS, 2: GRID
     input  wire        pal, fast, interlaced, lower,    // of the picture that comes in: see cube_port
+    input  wire [1:0]  resolution,      // see formats
+    input  wire [11:0] h_active,
     input  wire [10:0] v_total,
+    input  wire        settle,          // one clock, in the blanking: the next picture's mode is known
     input  wire [11:0] x,
     input  wire [10:0] y,
+    input  wire        even, odd,       // see hdmi_tx
     output reg  [23:0] rgb
 );
-    localparam LEFT = 240, WIDTH = 1440;
-    localparam FETCH = LEFT + PICTURE_DELAY - 19;   // 19 clocks from there to rgb
-
-    // ------------------------------------------------------------ memory: even rows, odd rows
-    reg [15:0] even [0:16383];
-    reg [15:0] odd  [0:16383];
-    reg        write1;
-    reg [14:0] write_at;                // {row, column} with the lowest bit of the row first
-    reg [15:0] write_data;
+    // ------------------------------------------------------------ memory: 12x 1024x16 SDPB banks per half (24 BSRAMs total)
+    reg        wr_en_e, wr_en_o;
+    reg [3:0]  wr_row_r;
+    reg [9:0]  wr_col_r;
+    reg [15:0] wr_data_r;
     always @(posedge clk54) begin
-        write1     <= write;
-        write_at   <= {write_row[0], write_row[4:1], write_column};
-        write_data <= write_point;
-        if (write1 && !write_at[14]) even[write_at[13:0]] <= write_data;
-        if (write1 &&  write_at[14]) odd [write_at[13:0]] <= write_data;
+        wr_en_e   <= write && !write_row[0];
+        wr_en_o   <= write && write_row[0];
+        wr_row_r  <= write_row[4:1];
+        wr_col_r  <= write_column;
+        wr_data_r <= write_point;
     end
 
+    function [13:0] row_base(input [3:0] r);
+        case (r)
+            4'd0:    row_base = 14'd0;
+            4'd1:    row_base = 14'd720;
+            4'd2:    row_base = 14'd1440;
+            4'd3:    row_base = 14'd2160;
+            4'd4:    row_base = 14'd2880;
+            4'd5:    row_base = 14'd3600;
+            4'd6:    row_base = 14'd4320;
+            4'd7:    row_base = 14'd5040;
+            4'd8:    row_base = 14'd5760;
+            4'd9:    row_base = 14'd6480;
+            4'd10:   row_base = 14'd7200;
+            4'd11:   row_base = 14'd7920;
+            4'd12:   row_base = 14'd8640;
+            4'd13:   row_base = 14'd9360;
+            4'd14:   row_base = 14'd10080;
+            default: row_base = 14'd10800;
+        endcase
+    endfunction
+
+    // 23-entry raised-cosine CRT scanline profile (dist in [0..90] -> dist[6:2] in [0..22])
+    function [7:0] scan_prof(input [4:0] idx);
+        case (idx)
+            5'd0:    scan_prof = 8'd255;
+            5'd1:    scan_prof = 8'd254;
+            5'd2:    scan_prof = 8'd250;
+            5'd3:    scan_prof = 8'd244;
+            5'd4:    scan_prof = 8'd235;
+            5'd5:    scan_prof = 8'd224;
+            5'd6:    scan_prof = 8'd211;
+            5'd7:    scan_prof = 8'd197;
+            5'd8:    scan_prof = 8'd181;
+            5'd9:    scan_prof = 8'd164;
+            5'd10:   scan_prof = 8'd146;
+            5'd11:   scan_prof = 8'd128;
+            5'd12:   scan_prof = 8'd110;
+            5'd13:   scan_prof = 8'd92;
+            5'd14:   scan_prof = 8'd75;
+            5'd15:   scan_prof = 8'd59;
+            5'd16:   scan_prof = 8'd45;
+            5'd17:   scan_prof = 8'd32;
+            5'd18:   scan_prof = 8'd21;
+            5'd19:   scan_prof = 8'd12;
+            5'd20:   scan_prof = 8'd6;
+            5'd21:   scan_prof = 8'd2;
+            default: scan_prof = 8'd0;
+        endcase
+    endfunction
+
     // ------------------------------------------------------------ which rows, once a line
-    // Places are counted in rows / 180, from the middle of row 0. A line is 4 x size of them: size is 1/24 of the rows.
-    // Row -1 and the row after the last one do not exist: they get no weight.
     reg [9:0]  upper;                   // the upper of the two rows, from -1
     reg [7:0]  place;                   // how far below it
     reg [8:0]  next_place;
-    reg [4:0]  size;
+    reg        wrap_en;
+    reg [7:0]  wrap_val;
+    reg [7:0]  step;
     reg [8:0]  first_place;
     reg [9:0]  last_row;
     reg [4:0]  weight;                  // of the lower row, in 16ths
     reg [4:0]  even_row, odd_row;
-    reg        turn, next_first, swap, above_all, below_all, sharp;
-    reg [3:0]  now0, now, held;         // what comes in, what is being shown
+    reg        turn;
+    reg        turn_row /* synthesis syn_preserve = 1 */;
+    reg        turn_ce  /* synthesis syn_preserve = 1 */;
+    reg        turn_co  /* synthesis syn_preserve = 1 */;
+    reg        next_first, swap, above_all, below_all, sharp;
+    reg [3:0]  now0, now, held;
+    reg [1:0]  edge_e   /* synthesis syn_preserve = 1 */;
+    reg [1:0]  scan_e   /* synthesis syn_preserve = 1 */;
+    reg [1:0]  pat_e    /* synthesis syn_preserve = 1 */;
+    reg        wide_e   /* synthesis syn_preserve = 1 */;
+    reg        deint_e  /* synthesis syn_preserve = 1 */;
+    reg        tv_e     /* synthesis syn_preserve = 1 */;
+    reg        smooth_e /* synthesis syn_preserve = 1 */;
+    reg        crisp_e  /* synthesis syn_preserve = 1 */;
+    reg [1:0]  res_e    /* synthesis syn_preserve = 1 */;
+    reg [11:0] h_act_e  /* synthesis syn_preserve = 1 */;
+    reg [10:0] v_tot_e  /* synthesis syn_preserve = 1 */;
+    reg [10:0] v_tot_m1 /* synthesis syn_preserve = 1 */;
+    reg [10:0] v_act_e  /* synthesis syn_preserve = 1 */;
+    reg        shown_e  /* synthesis syn_preserve = 1 */;
+    reg        active_row_e;
     wire       field = held[1];
-    reg signed [9:0]  across;
+    reg [7:0]  place_in;
+    reg [15:0] by_dist_hi, by_dist_lo;
+    reg signed [9:0]  step_half_m90, across, across_r;
     reg signed [20:0] by_share, by_distance, share_sharp, share_smooth;
-    reg [9:0]  share_size;
-    always @(posedge clk) begin
-        now0 <= {pal, fast, interlaced, lower};
-        now  <= now0;
-        if (y == 11'd1100) held <= now;
-        case (held[3:2])
-            2'b00: begin size <= 5'd10; share_size <= 10'd410; last_row <= 10'd239; end
-            2'b01: begin size <= 5'd20; share_size <= 10'd205; last_row <= 10'd479; end
-            2'b10: begin size <= 5'd12; share_size <= 10'd341; last_row <= 10'd287; end
-            2'b11: begin size <= 5'd24; share_size <= 10'd171; last_row <= 10'd575; end
-        endcase
-        first_place <= 9'd180 + {3'd0, size, 1'b0} - (!field ? 9'd90 : held[0] ? 9'd135 : 9'd45);
-        sharp       <= !field && !smooth;
+    reg [9:0]  share_step, share_step_r;
+    // Per-line scanline gain parameters (phase-locked to console row `place`)
+    reg [7:0]  sc_dist, sc_prof, sc_dark_inv;
+    reg [8:0]  g_dark, g_inv;
 
-        turn       <= x == LEFT + WIDTH + 40;
-        next_first <= y == v_total - 11'd1;
-        next_place <= {1'b0, place} + {2'd0, size, 2'b00};
-        if (turn) begin
+    always @(posedge clk) begin
+        now0     <= {pal, fast, interlaced, lower};
+        now      <= now0;
+        wide_e   <= wide;
+        edge_e   <= edge_mode;
+        scan_e   <= scan_mode;
+        deint_e  <= deint_ela;
+        tv_e     <= tv_range;
+        pat_e    <= test_pat;
+        smooth_e <= edge_mode == 2'd1;
+        crisp_e  <= edge_mode == 2'd2;
+        res_e    <= resolution;
+        h_act_e  <= h_active;
+        v_tot_e  <= v_total;
+        v_tot_m1 <= v_tot_e - 11'd1;
+        v_act_e  <= resolution == 2'd0 ? 11'd720 : resolution == 2'd2 ? 11'd1440 : 11'd1080;
+        shown_e  <= shown;
+        active_row_e  <= (y_turn < v_act_e) || (y_turn == v_tot_m1);
+        step_half_m90 <= $signed({3'd0, step[7:1]}) - 10'sd90;
+        if (settle) held <= now;
+        case ({res_e, held[3:2]})
+            4'b0000: {step, share_step} <= {8'd60,  10'd273};
+            4'b0001: {step, share_step} <= {8'd120, 10'd137};
+            4'b0010: {step, share_step} <= {8'd72,  10'd228};
+            4'b0011: {step, share_step} <= {8'd144, 10'd114};
+            4'b1000: {step, share_step} <= {8'd30,  10'd546};
+            4'b1001: {step, share_step} <= {8'd60,  10'd273};
+            4'b1010: {step, share_step} <= {8'd36,  10'd455};
+            4'b1011: {step, share_step} <= {8'd72,  10'd228};
+            4'b0101: {step, share_step} <= {8'd80,  10'd205};
+            4'b0110: {step, share_step} <= {8'd48,  10'd341};
+            4'b0111: {step, share_step} <= {8'd96,  10'd171};
+            default: {step, share_step} <= {8'd40,  10'd410};
+        endcase
+        case (held[3:2])
+            2'b00: last_row <= 10'd239;
+            2'b01: last_row <= 10'd479;
+            2'b10: last_row <= 10'd287;
+            2'b11: last_row <= 10'd575;
+        endcase
+        first_place <= 9'd180 + {2'd0, step[7:1]} - (!field ? 9'd90 : held[0] ? 9'd135 : 9'd45);
+        sharp       <= !field && !smooth_e;
+
+        next_first <= y_turn == v_tot_m1;
+        next_place <= {1'b0, place} + {1'b0, step};
+        wrap_en    <= next_place >= 9'd180;
+        wrap_val   <= next_place[7:0] - 8'd180;
+        if (turn_row) begin
             if (next_first) begin
                 upper <= 10'd1023;
                 place <= first_place[7:0];
-            end else if (next_place >= 9'd180) begin
+            end else if (wrap_en) begin
                 upper <= upper + 10'd1;
-                place <= next_place - 9'd180;
+                place <= wrap_val;
             end else
                 place <= next_place[7:0];
         end
-        // the lower row's share of a line as high as 4 x size, or by distance
-        across       <= $signed({2'b00, place}) + $signed({4'd0, size, 1'b0}) - 10'sd90;
-        by_share     <= across * $signed({1'b0, share_size});
-        by_distance  <= $signed({1'b0, place}) * 8'sd91;
+        place_in     <= place;
+        across       <= $signed({2'b00, place_in}) + step_half_m90;
+        across_r     <= across;
+        share_step_r <= share_step;
+        by_share     <= across_r * $signed({1'b0, share_step_r});
+        // 91 = 96 - 5 = (64 + 32) - (4 + 1) split across 2 cycles (saves 1 MULT12X12 DSP)
+        by_dist_hi   <= ({8'd0, place_in} << 6) + ({8'd0, place_in} << 5);
+        by_dist_lo   <= ({8'd0, place_in} << 2) + {8'd0, place_in};
+        by_distance  <= $signed({5'd0, by_dist_hi}) - $signed({5'd0, by_dist_lo});
         share_sharp  <= by_share + 21'sd512;
         share_smooth <= by_distance + 21'sd512;
         above_all    <= upper == 10'd1023;
@@ -101,86 +212,585 @@ module enlarge #(
         swap         <= upper[0];
         even_row     <= upper[0] ? upper[4:0] + 5'd1 : upper[4:0];
         odd_row      <= upper[0] ? upper[4:0] : upper[4:0] + 5'd1;
+
+        // Raised-cosine scanline gain per line (0..256; bloom adds back bright luma).
+        sc_dist     <= place_in >= 8'd90 ? (place_in - 8'd90) : (8'd90 - place_in);
+        sc_prof     <= scan_prof(sc_dist[6:2]);
+        sc_dark_inv <= 8'd255 - sc_prof;
+        case (scan_e)
+            2'd1:    g_dark <= 9'd256 - {3'd0, sc_dark_inv[7:2]};                                        // LOW  (25%)
+            2'd2:    g_dark <= 9'd256 - {2'd0, sc_dark_inv[7:1]};                                        // MED  (50%)
+            2'd3:    g_dark <= 9'd256 - ({2'd0, sc_dark_inv[7:1]} + {3'd0, sc_dark_inv[7:2]});           // HIGH (75%)
+            default: g_dark <= 9'd256;
+        endcase
+        g_inv <= 9'd256 - g_dark;
     end
 
-    // ------------------------------------------------------------ read two rows, mix them
-    // Every column lasts two clocks. After the last one come two more of the same colors.
-    reg [9:0]  column;
-    reg        half;
-    reg [15:0] even1, odd1, even2, odd2, a3, b3, a4, a5;
-    reg signed [8:0]  dy4, dc4;
-    reg signed [14:0] py5, pc5;
-    reg [7:0]  y6, c6;
-    reg [5:0]  halves;
-    wire signed [5:0]  share = {1'b0, weight};
-    wire signed [14:0] ysum = $signed({3'b000, a5[15:8], 4'd8}) + py5;
-    wire signed [14:0] csum = $signed({3'b000, a5[7:0],  4'd8}) + pc5;
+    // ------------------------------------------------------------ which columns (4:3 and 16:9 widescreen)
+    reg [7:0]  at_left_h, at_right_h;
+    reg [11:0] x_turn /* synthesis syn_preserve = 1 */;
+    reg [10:0] y_turn /* synthesis syn_preserve = 1 */;
+    reg        x_eq_hact /* synthesis syn_preserve = 1 */;
+    reg        even_turn /* synthesis syn_preserve = 1 */;
+    reg        p_left_go, p_right_go, running;
+    reg        run_e /* synthesis syn_preserve = 1 */;
+    reg        run_o /* synthesis syn_preserve = 1 */;
+    reg        run_p /* synthesis syn_preserve = 1 */;
+    reg [3:0]  part, part_step, first_part;
+    reg        part_carry_e /* synthesis syn_preserve = 1 */;
+    reg        part_carry_o /* synthesis syn_preserve = 1 */;
+    reg        part_carry_p /* synthesis syn_preserve = 1 */;
+    reg [23:0] wait_rows /* synthesis syn_srlstyle = "registers", syn_preserve = 1 */;
+    reg        wr_fill /* synthesis syn_preserve = 1 */;
+    reg        wr_yc   /* synthesis syn_preserve = 1 */;
+    reg        wr_fa   /* synthesis syn_preserve = 1 */;
+    reg [3:0]  filling;
+    reg        fill_e /* synthesis syn_preserve = 1 */;
+    reg        fill_o /* synthesis syn_preserve = 1 */;
+    reg        fill_p /* synthesis syn_preserve = 1 */;
+    wire [1:0] h_mode = (res_e == 2'd0 && !wide_e) ? 2'd0   // 960  (720p 4:3,  step 12)
+                      : (res_e == 2'd0 &&  wide_e) ? 2'd1   // 1280 (720p 16:9, step 9)
+                      : (res_e == 2'd1 && !wide_e) ? 2'd2   // 1440 (1080p 4:3, step 8)
+                      :                              2'd3;  // 1920 (1080p wide / 1440p, step 6)
+    reg [1:0]  h_mode_r /* synthesis syn_preserve = 1 */;
+    wire [4:0] next_part  = {1'b0, part} + {1'b0, part_step};
+    wire       next_carry = (h_mode_r == 2'd0) ? (part[3:2] != 2'b01)
+                          : (h_mode_r == 2'd1) ? ((part < 4'd7) || (part >= 4'd14))
+                          : (h_mode_r == 2'd3) ? ((part >= 4'd4) && (part <= 4'd9))
+                          : !part[3];
+    wire       advance_e  = fill_e || (run_e && even && part_carry_e);
+    wire       advance_o  = fill_o || (run_o && even && part_carry_o);
+    wire       advance_p  = fill_p || (run_p && even && part_carry_p);
+    reg [4:0]  share;
     always @(posedge clk) begin
-        if (x == FETCH) begin column <= 0; half <= 0; end
-        else begin
-            half <= !half;
-            if (half) column <= column == 10'd719 ? 10'd718 : column + 10'd1;
+        h_mode_r <= h_mode;
+        case (h_mode_r)
+            2'd0:    begin part_step <= 4'd12; first_part <= 4'd14; at_left_h <= 8'd10; at_right_h <= 8'd70;  end
+            2'd1:    begin part_step <= 4'd9;  first_part <= 4'd12; at_left_h <= 8'd0;  at_right_h <= 8'd80;  end
+            2'd3:    begin part_step <= 4'd6;  first_part <= 4'd11; at_left_h <= 8'd0;  at_right_h <= 8'd120; end
+            default: begin part_step <= 4'd8;  first_part <= 4'd12; at_left_h <= 8'd15; at_right_h <= 8'd105; end
+        endcase
+        x_turn    <= x;
+        y_turn    <= y;
+        x_eq_hact <= x == h_act_e;
+        even_turn <= even;
+        p_left_go  <= (x[11:4] == at_left_h)  && (x[3:0] == 4'd0) && even;
+        p_right_go <= (x[11:4] == at_right_h) && (x[3:0] == 4'd0) && even;
+        if (p_left_go) begin
+            running <= 1'b1; run_e <= 1'b1; run_o <= 1'b1; run_p <= 1'b1;
+            part <= first_part;
+            part_carry_e <= 1'b1; part_carry_o <= 1'b1; part_carry_p <= 1'b1;
+        end else if (p_right_go) begin
+            running <= 1'b0; run_e <= 1'b0; run_o <= 1'b0; run_p <= 1'b0;
+        end else if (running && even) begin
+            part         <= next_part[3:0];
+            part_carry_e <= next_carry;
+            part_carry_o <= next_carry;
+            part_carry_p <= next_carry;
         end
-        even1 <= even[{even_row[4:1], column}];
-        odd1  <= odd [{odd_row[4:1],  column}];
-        even2 <= even1; odd2 <= odd1;
-        a3    <= swap ? odd2 : even2;
-        b3    <= swap ? even2 : odd2;
-        dy4   <= {1'b0, b3[15:8]} - {1'b0, a3[15:8]};
-        dc4   <= {1'b0, b3[7:0]}  - {1'b0, a3[7:0]};
-        a4    <= a3;
-        py5   <= dy4 * share;
-        pc5   <= dc4 * share;
-        a5    <= a4;
-        y6    <= ysum[11:4];
-        c6    <= csum[11:4];
-        halves <= {halves[4:0], half};
+
+        turn      <= x_eq_hact && even_turn && shown_e && active_row_e;
+        turn_row  <= x_eq_hact && even_turn;
+        turn_ce   <= x_eq_hact && even_turn && shown_e && active_row_e;
+        turn_co   <= x_eq_hact && even_turn && shown_e && active_row_e;
+        wait_rows <= {wait_rows[22:0], turn};
+        wr_fill   <= wait_rows[22];
+        wr_yc     <= wait_rows[22];
+        wr_fa     <= wait_rows[22];
+        // 7 prefill advances at 2-clock spacing (14 clocks total) fill ELA + CRISP + column windows.
+        if (wr_fill) filling <= 4'd14;
+        else if (filling != 4'd0) filling <= filling - 4'd1;
+        fill_e <= filling[0];
+        fill_o <= filling[0];
+        fill_p <= filling[0];
+
+        if (smooth_e) share <= {1'b0, part};
+        else case (h_mode_r)
+            2'd1: case (part)
+                4'd4:    share <= 5'd1;
+                4'd5:    share <= 5'd3;
+                4'd6:    share <= 5'd4;
+                4'd7:    share <= 5'd6;
+                4'd8:    share <= 5'd8;
+                4'd9:    share <= 5'd10;
+                4'd10:   share <= 5'd12;
+                4'd11:   share <= 5'd13;
+                4'd12:   share <= 5'd15;
+                default: share <= part >= 4'd13 ? 5'd16 : 5'd0;
+            endcase
+            2'd0, 2'd3: case (part)
+                4'd7:    share <= h_mode_r == 2'd3 ? 5'd5  : 5'd0;
+                4'd6:    share <= h_mode_r == 2'd0 ? 5'd5  : 5'd0;
+                4'd9:    share <= h_mode_r == 2'd3 ? 5'd11 : 5'd0;
+                4'd10:   share <= h_mode_r == 2'd0 ? 5'd11 : 5'd0;
+                default: share <= part >= 4'd11 ? 5'd16 : 5'd0;
+            endcase
+            default: share <= part >= 4'd11 ? 5'd16 : 5'd0;
+        endcase
     end
 
-    // ------------------------------------------------------------ a blue and a red for every column
-    // Blue comes with even columns, red with odd ones; the missing one is the mean of its neighbours.
-    reg [7:0] y_1, y_2, y_3, c_0, c_1, c_2, c_3;
-    reg [6:0] odd_column;
-    reg [7:0] y7, cb7, cr7;
-    reg       odd_out;
-    wire [8:0] blue_mean = c_0 + c_2 + 9'd1;
-    wire [8:0] red_mean  = c_1 + c_3 + 9'd1;
-    always @(posedge clk) begin
-        odd_column <= {odd_column[5:0], column[0]};
-        if (halves[5]) begin
-            y_3 <= y6; y_2 <= y_3; y_1 <= y_2;
-            c_3 <= c6; c_2 <= c_3; c_1 <= c_2; c_0 <= c_1;
-            odd_out <= odd_column[5];
-        end
-        y7  <= y_1;
-        cb7 <= odd_out ? blue_mean[8:1] : c_1;
-        cr7 <= odd_out ? red_mean[8:1]  : c_2;
-    end
+    // ------------------------------------------------------------ read two rows, 5-dir ELA, mix them
+    reg [9:0]  column_e /* synthesis syn_preserve = 1 */;
+    reg [9:0]  column_o /* synthesis syn_preserve = 1 */;
+    reg        col_e_719, col_o_719;
+    reg [13:0] rd_addr_e, rd_addr_o;
+    wire [13:0] even_base = row_base(even_row[4:1]);
+    wire [13:0] odd_base  = row_base(odd_row[4:1]);
+    wire        rd_en_e   = advance_e && shown_e;
+    wire        rd_en_o   = advance_o && shown_e;
+    wire [15:0] rd_data_e, rd_data_o;
+    line_buf even_buf (clk54, wr_en_e, wr_row_r, wr_col_r, wr_data_r, clk, rd_en_e, rd_addr_e[13:10], rd_addr_e[9:0], rd_data_e);
+    line_buf odd_buf  (clk54, wr_en_o, wr_row_r, wr_col_r, wr_data_r, clk, rd_en_o, rd_addr_o[13:10], rd_addr_o[9:0], rd_data_o);
+    wire [15:0] even2 = rd_data_e;
+    wire [15:0] odd2  = rd_data_o;
+    reg [15:0] a3, b3;
 
-    // ------------------------------------------------------------ to red, green, blue (BT.601, 16-235 to 0-255)
-    reg signed [8:0]  y8, cb8, cr8;
-    reg signed [19:0] yy9, rr9, gr9, gb9, bb9, yy10, rr10, g10, bb10, r11, g11, b11;
-    function [7:0] clip(input signed [19:0] v);
-        clip = v[19] ? 8'd0 : |v[18:16] ? 8'd255 : v[15:8];
+    // 5-pixel horizontal shift window for windowed 5-direction virtual-midline ELA
+    reg [7:0] u_w0, u_w1, u_w2, u_w3, u_w4;
+    reg [7:0] l_w0, l_w1, l_w2, l_w3, l_w4;
+    reg [7:0] ac_w0, ac_w1, ac_w2, bc_w0, bc_w1, bc_w2;
+    reg       ela_first;
+    reg [18:0] advances /* synthesis syn_srlstyle = "registers" */;
+    wire       adv_ela = advances[4];
+    reg        adv_yc /* synthesis syn_preserve = 1 */;
+    reg        adv_fa /* synthesis syn_preserve = 1 */;
+
+    function [7:0] adiff(input [7:0] p, input [7:0] q);
+        adiff = p >= q ? (p - q) : (q - p);
     endfunction
-    reg [2:0] framed;
+    function [6:0] hdiff(input [7:0] p, input [7:0] q);
+        reg [7:0] d;
+        begin d = p >= q ? (p - q) : (q - p); hdiff = d[7:1]; end
+    endfunction
+
+    // ELA stage 1a: individual diffs & midpoints
+    reg [7:0] d_c0, d_m1c, d_p1c, d_m2c, d_p2c;
+    reg [6:0] h_m1a, h_m1b, h_p1a, h_p1b, h_m2a, h_p2a;
+    reg [7:0] m0_1a, mm1_1a, mp1_1a, mm2_1a, mp2_1a;
+    reg [7:0] u2_1a, l2_1a, ac_1a, bc_1a;
+    // ELA stage 1b: 10-bit windowed Y-SADs + min/max
+    reg [9:0] sad0_1b, sadm1_1b, sadp1_1b, sadm2_1b, sadp2_1b;
+    reg [7:0] m0_1b, mm1_1b, mp1_1b, mm2_1b, mp2_1b;
+    reg [7:0] d_min_1b, d_max_1b, u2_1b, l2_1b, ac_1b, bc_1b, abs_c_1b;
+    // ELA stage 2a: parallel 2-way compares + guard bounds
+    reg [9:0] bs_01, bs_22, sadp1_2a;
+    reg [7:0] bm_01, bm_22, mp1_2a, m0_2a, u2_2a, l2_2a, ac_2a, bc_2a, abs_c_2a;
+    reg [8:0] guard_lo_2a, guard_hi_2a;
+    // ELA stage 2b: single compare (sadp1 vs bs_01) + precomputed guard flags
+    reg [9:0] bs_a_2b    /* synthesis syn_preserve = 1 */;
+    reg [9:0] bs_22_2b   /* synthesis syn_preserve = 1 */;
+    reg [7:0] bm_a_2b    /* synthesis syn_preserve = 1 */;
+    reg [7:0] bm_22_2b   /* synthesis syn_preserve = 1 */;
+    reg [7:0] m0_2b, u2_2b, l2_2b, ac_2b, bc_2b;
+    reg       bm_a_ok_2b  /* synthesis syn_preserve = 1 */;
+    reg       bm_22_ok_2b /* synthesis syn_preserve = 1 */;
+    reg       abs_c_le24_2b /* synthesis syn_preserve = 1 */;
+    wire      mp1_ok_2a   = ({1'b0, mp1_2a}  >= guard_lo_2a) && ({1'b0, mp1_2a}  <= guard_hi_2a);
+    wire      bm01_ok_2a  = ({1'b0, bm_01}   >= guard_lo_2a) && ({1'b0, bm_01}   <= guard_hi_2a);
+    wire      bm22_ok_2a  = ({1'b0, bm_22}   >= guard_lo_2a) && ({1'b0, bm_22}   <= guard_hi_2a);
+    // ELA stage 2c: 1-LUT final pick using precomputed guard flags (zero extra latency!)
+    reg [7:0] u2_2, l2_2, ac_2, bc_2, mid_y;
+    wire       pick_22    = bs_22_2b < bs_a_2b;
+    wire [7:0] best_m_all = pick_22 ? bm_22_2b : bm_a_2b;
+    wire       best_ok    = pick_22 ? bm_22_ok_2b : bm_a_ok_2b;
+    wire       ela_on     = field && deint_e;
+    wire [7:0] base_y     = (ela_on && weight > 5'd8) ? mid_y : u2_2;
+    wire [7:0] tgt_y      = (ela_on && weight <= 5'd8) ? mid_y : l2_2;
+    wire [4:0] w_sub      = weight - 5'd8;
+    wire [4:0] wy_sel     = !ela_on ? weight : (weight <= 5'd8) ? {weight[3:0], 1'b0} : {w_sub[3:0], 1'b0};
+
+    reg [7:0]         y_a4, y_a5, y_a6, c_a4, c_a5, c_a6;
+    reg signed [8:0]  dy4, dc4;
+    reg signed [8:0]  dy5 /* synthesis syn_srlstyle = "registers" */;
+    reg signed [8:0]  dc5 /* synthesis syn_srlstyle = "registers" */;
+    reg signed [5:0]  wy, wc;
+    reg signed [14:0] py6, pc6;
+    reg [7:0]  y7, c7;
+    wire signed [14:0] ysum = $signed({3'b000, y_a6, 4'd8}) + py6;
+    wire signed [14:0] csum = $signed({3'b000, c_a6, 4'd8}) + pc6;
+
+    wire [8:0] sm0  = {1'b0, u_w2} + {1'b0, l_w2} + 9'd1;
+    wire [8:0] smm1 = {1'b0, u_w3} + {1'b0, l_w1} + 9'd1;
+    wire [8:0] smp1 = {1'b0, u_w1} + {1'b0, l_w3} + 9'd1;
+    wire [8:0] smm2 = {1'b0, u_w4} + {1'b0, l_w0} + 9'd1;
+    wire [8:0] smp2 = {1'b0, u_w0} + {1'b0, l_w4} + 9'd1;
+
     always @(posedge clk) begin
-        y8   <= {1'b0, y7} - 9'd16;
-        cb8  <= {1'b0, cb7} - 9'd128;
-        cr8  <= {1'b0, cr7} - 9'd128;
-        yy9  <= y8  * 10'sd298;
-        rr9  <= cr8 * 10'sd409;
-        gr9  <= cr8 * 10'sd208;
-        gb9  <= cb8 * 10'sd100;
-        bb9  <= cb8 * 11'sd516;
-        yy10 <= yy9 + 20'sd128;
+        col_e_719 <= column_e == 10'd719;
+        col_o_719 <= column_o == 10'd719;
+        if (turn_ce) begin
+            column_e  <= 10'd0;
+            col_e_719 <= 1'b0;
+        end else if (advance_e && shown_e) begin
+            column_e  <= col_e_719 ? 10'd718 : column_e + 10'd1;
+            rd_addr_e <= col_e_719 ? (rd_addr_e - 14'd1) : (rd_addr_e + 14'd1);
+        end
+        if (wr_fill) begin
+            rd_addr_e <= even_base;
+            ela_first <= 1'b1;
+        end
+        if (turn_co) begin
+            column_o  <= 10'd0;
+            col_o_719 <= 1'b0;
+        end else if (advance_o && shown_e) begin
+            column_o  <= col_o_719 ? 10'd718 : column_o + 10'd1;
+            rd_addr_o <= col_o_719 ? (rd_addr_o - 14'd1) : (rd_addr_o + 14'd1);
+        end
+        if (wr_fill) rd_addr_o <= odd_base;
+
+        a3 <= swap ? odd2 : even2;
+        b3 <= swap ? even2 : odd2;
+
+        if (adv_ela) begin
+            if (ela_first) begin
+                ela_first <= 1'b0;
+                u_w0 <= a3[15:8]; u_w1 <= a3[15:8]; u_w2 <= a3[15:8]; u_w3 <= a3[15:8]; u_w4 <= a3[15:8];
+                l_w0 <= b3[15:8]; l_w1 <= b3[15:8]; l_w2 <= b3[15:8]; l_w3 <= b3[15:8]; l_w4 <= b3[15:8];
+                ac_w0 <= a3[7:0]; ac_w1 <= a3[7:0]; ac_w2 <= a3[7:0];
+                bc_w0 <= b3[7:0]; bc_w1 <= b3[7:0]; bc_w2 <= b3[7:0];
+            end else begin
+                u_w0 <= u_w1; u_w1 <= u_w2; u_w2 <= u_w3; u_w3 <= u_w4; u_w4 <= a3[15:8];
+                l_w0 <= l_w1; l_w1 <= l_w2; l_w2 <= l_w3; l_w3 <= l_w4; l_w4 <= b3[15:8];
+                ac_w0 <= ac_w1; ac_w1 <= ac_w2; ac_w2 <= a3[7:0];
+                bc_w0 <= bc_w1; bc_w1 <= bc_w2; bc_w2 <= b3[7:0];
+            end
+        end
+
+        // ELA stage 1a: individual diffs & midpoints
+        d_c0   <= adiff(u_w2, l_w2);
+        d_m1c  <= adiff(u_w3, l_w1); h_m1a <= hdiff(u_w2, l_w0); h_m1b <= hdiff(u_w4, l_w2);
+        d_p1c  <= adiff(u_w1, l_w3); h_p1a <= hdiff(u_w0, l_w2); h_p1b <= hdiff(u_w2, l_w4);
+        d_m2c  <= adiff(u_w4, l_w0); h_m2a <= hdiff(u_w3, l_w1);
+        d_p2c  <= adiff(u_w0, l_w4); h_p2a <= hdiff(u_w1, l_w3);
+        m0_1a  <= sm0[8:1];  mm1_1a <= smm1[8:1]; mp1_1a <= smp1[8:1];
+        mm2_1a <= smm2[8:1]; mp2_1a <= smp2[8:1];
+        u2_1a  <= u_w2; l2_1a <= l_w2; ac_1a <= ac_w0; bc_1a <= bc_w0;
+
+        // ELA stage 1b: 10-bit SAD sums & min/max
+        sad0_1b  <= {2'b00, d_c0};
+        sadm1_1b <= {2'b00, d_m1c} + {3'b000, h_m1a} + {3'b000, h_m1b} + 10'd16;
+        sadp1_1b <= {2'b00, d_p1c} + {3'b000, h_p1a} + {3'b000, h_p1b} + 10'd16;
+        sadm2_1b <= {2'b00, d_m2c} + {3'b000, h_m2a} + 10'd40;
+        sadp2_1b <= {2'b00, d_p2c} + {3'b000, h_p2a} + 10'd40;
+        d_min_1b <= u2_1a <= l2_1a ? u2_1a : l2_1a;
+        d_max_1b <= u2_1a >= l2_1a ? u2_1a : l2_1a;
+        m0_1b    <= m0_1a; mm1_1b <= mm1_1a; mp1_1b <= mp1_1a; mm2_1b <= mm2_1a; mp2_1b <= mp2_1a;
+        u2_1b    <= u2_1a; l2_1b <= l2_1a; ac_1b <= ac_1a; bc_1b <= bc_1a; abs_c_1b <= d_c0;
+
+        // ELA stage 2a: parallel 2-way compares + guard bounds
+        bs_01       <= (sadm1_1b < sad0_1b)  ? sadm1_1b : sad0_1b;
+        bm_01       <= (sadm1_1b < sad0_1b)  ? mm1_1b   : m0_1b;
+        bs_22       <= (sadp2_1b < sadm2_1b) ? sadp2_1b : sadm2_1b;
+        bm_22       <= (sadp2_1b < sadm2_1b) ? mp2_1b   : mm2_1b;
+        sadp1_2a    <= sadp1_1b; mp1_2a <= mp1_1b;
+        guard_lo_2a <= d_min_1b > 8'd8   ? {1'b0, d_min_1b - 8'd8} : 9'd0;
+        guard_hi_2a <= d_max_1b < 8'd247 ? {1'b0, d_max_1b + 8'd8} : 9'd255;
+        m0_2a       <= m0_1b; u2_2a <= u2_1b; l2_2a <= l2_1b; ac_2a <= ac_1b; bc_2a <= bc_1b; abs_c_2a <= abs_c_1b;
+
+        // ELA stage 2b: single compare (sadp1 vs bs_01) + precomputed guard OK flags
+        bs_a_2b     <= (sadp1_2a < bs_01) ? sadp1_2a : bs_01;
+        bm_a_2b     <= (sadp1_2a < bs_01) ? mp1_2a   : bm_01;
+        bm_a_ok_2b  <= (sadp1_2a < bs_01) ? mp1_ok_2a : bm01_ok_2a;
+        bs_22_2b    <= bs_22; bm_22_2b <= bm_22; bm_22_ok_2b <= bm22_ok_2a;
+        m0_2b       <= m0_2a; u2_2b <= u2_2a; l2_2b <= l2_2a; ac_2b <= ac_2a; bc_2b <= bc_2a;
+        abs_c_le24_2b <= abs_c_2a <= 8'd24;
+
+        // ELA stage 2c: 1-LUT final pick + guard
+        u2_2  <= u2_2b; l2_2 <= l2_2b; ac_2 <= ac_2b; bc_2 <= bc_2b;
+        mid_y <= (abs_c_le24_2b && !best_ok) ? m0_2b : best_m_all;
+
+        // Vertical mixer (reuses exact same py6/pc6 DSPs — 0 extra DSPs!)
+        dy4   <= {1'b0, tgt_y} - {1'b0, base_y};
+        dc4   <= {1'b0, bc_2}  - {1'b0, ac_2};
+        y_a4  <= base_y; c_a4 <= ac_2;
+        dy5   <= dy4; dc5 <= dc4; y_a5 <= y_a4; c_a5 <= c_a4;
+        wy    <= {1'b0, wy_sel}; wc <= {1'b0, weight};
+        py6   <= dy5 * wy;
+        pc6   <= dc5 * wc;
+        y_a6  <= y_a5; c_a6 <= c_a5;
+        y7    <= ysum[11:4];
+        c7    <= csum[11:4];
+        // Clear any trailing active-edge pulse when blanking prefill starts (fixes 1440p/wide parity!).
+        if (wr_fill) begin
+            advances <= 19'd0;
+            adv_yc   <= 1'b0;
+            adv_fa   <= 1'b0;
+        end else begin
+            advances <= {advances[17:0], advance_p};
+            adv_yc   <= advances[13];
+            adv_fa   <= advances[18];
+        end
+    end
+
+    // ------------------------------------------------------------ 4:2:2 -> 4:4:4 (+ 4-stage pipelined CRISP mode)
+    reg [7:0]  y_0 /* synthesis syn_srlstyle = "registers", syn_preserve = 1 */;
+    reg [7:0]  y_1 /* synthesis syn_srlstyle = "registers", syn_preserve = 1 */;
+    reg [7:0]  y_2 /* synthesis syn_srlstyle = "registers", syn_preserve = 1 */;
+    reg [7:0]  y_3 /* synthesis syn_srlstyle = "registers", syn_preserve = 1 */;
+    reg [7:0]  y_4 /* synthesis syn_srlstyle = "registers", syn_preserve = 1 */;
+    reg [7:0]  y_5 /* synthesis syn_srlstyle = "registers", syn_preserve = 1 */;
+    reg [7:0]  c_m2 /* synthesis syn_srlstyle = "registers", syn_preserve = 1 */;
+    reg [7:0]  c_m1 /* synthesis syn_srlstyle = "registers", syn_preserve = 1 */;
+    reg [7:0]  c_0  /* synthesis syn_srlstyle = "registers", syn_preserve = 1 */;
+    reg [7:0]  c_1  /* synthesis syn_srlstyle = "registers", syn_preserve = 1 */;
+    reg [7:0]  c_2  /* synthesis syn_srlstyle = "registers", syn_preserve = 1 */;
+    reg [7:0]  c_3  /* synthesis syn_srlstyle = "registers", syn_preserve = 1 */;
+    reg [7:0]  c_4  /* synthesis syn_srlstyle = "registers", syn_preserve = 1 */;
+    reg [7:0]  c_5  /* synthesis syn_srlstyle = "registers", syn_preserve = 1 */;
+    reg        parity;
+    reg [2:0]  fill_left;
+    reg [9:0]  col_sent;
+    reg        col_done /* synthesis syn_preserve = 1 */;
+    reg [23:0] full_cand, full_a, full_b;
+
+    wire [8:0] blue_mean = {1'b0, c_0} + {1'b0, c_2} + 9'd1;
+    wire [8:0] red_mean  = {1'b0, c_1} + {1'b0, c_3} + 9'd1;
+    // Stage yc1
+    reg [7:0]  mn_1 /* synthesis syn_preserve = 1 */;
+    reg [7:0]  mx_1 /* synthesis syn_preserve = 1 */;
+    reg [7:0]  y1_1, c1_1, c2_1, bm_1, rm_1;
+    reg        par_1;
+    reg signed [10:0] lap_1   /* synthesis syn_preserve = 1 */;
+    reg signed [13:0] cb_lo_1 /* synthesis syn_preserve = 1 */;
+    reg signed [13:0] cb_hi_1 /* synthesis syn_preserve = 1 */;
+    reg signed [13:0] cr_lo_1 /* synthesis syn_preserve = 1 */;
+    reg signed [13:0] cr_hi_1 /* synthesis syn_preserve = 1 */;
+    // Stage yc2
+    reg [7:0]  lim_2, cb_cr_2, cr_cr_2, y1_2, c1_2, c2_2, bm_2, rm_2;
+    reg        par_2;
+    reg signed [10:0] lap_2;
+    wire [7:0] hr_2 = (mn_1 <= (8'd255 - mx_1)) ? mn_1 : (8'd255 - mx_1);
+    wire signed [13:0] cb_sum = cb_lo_1 + cb_hi_1;
+    wire signed [13:0] cr_sum = cr_lo_1 + cr_hi_1;
+    // Stage yc3
+    reg signed [10:0] clp_3;
+    reg [7:0]  y1_3, cb_3, cr_3;
+    wire signed [10:0] lim_s2 = $signed({3'd0, lim_2});
+    wire signed [10:0] y_cr4  = $signed({3'd0, y1_3}) + clp_3;
+
+    always @(posedge clk) begin
+        if (wr_yc) begin parity <= 1'b1; end
+        else if (adv_yc) begin
+            // Equal 5-shift chains keep y_1 and c_1 100% column-aligned, with c_5..c_m2 registered.
+            y_5 <= y7; y_4 <= y_5; y_3 <= y_4; y_2 <= y_3; y_1 <= y_2; y_0 <= y_1;
+            c_5 <= c7; c_4 <= c_5; c_3 <= c_4; c_2 <= c_3; c_1 <= c_2; c_0 <= c_1; c_m1 <= c_0; c_m2 <= c_m1;
+            parity <= !parity;
+        end
+        // Stage yc1
+        mn_1    <= (y_0 <= y_1) ? ((y_0 <= y_2) ? y_0 : y_2) : ((y_1 <= y_2) ? y_1 : y_2);
+        mx_1    <= (y_0 >= y_1) ? ((y_0 >= y_2) ? y_0 : y_2) : ((y_1 >= y_2) ? y_1 : y_2);
+        lap_1   <= (($signed({3'd0, y_1}) <<< 1) - $signed({3'd0, y_0}) - $signed({3'd0, y_2})) >>> 2;
+        cb_lo_1 <= -$signed({6'd0, c_m2}) + ($signed({6'd0, c_0}) <<< 3) + $signed({6'd0, c_0});
+        cb_hi_1 <=  ($signed({6'd0, c_2}) <<< 3) + $signed({6'd0, c_2}) - $signed({6'd0, c_4}) + 14'sd8;
+        cr_lo_1 <= -$signed({6'd0, c_m1}) + ($signed({6'd0, c_1}) <<< 3) + $signed({6'd0, c_1});
+        cr_hi_1 <=  ($signed({6'd0, c_3}) <<< 3) + $signed({6'd0, c_3}) - $signed({6'd0, c_5}) + 14'sd8;
+        y1_1    <= y_1; c1_1 <= c_1; c2_1 <= c_2; bm_1 <= blue_mean[8:1]; rm_1 <= red_mean[8:1]; par_1 <= parity;
+        // Stage yc2
+        lim_2   <= (hr_2 >> 2) > 8'd16 ? 8'd16 : (hr_2 >> 2);
+        lap_2   <= lap_1;
+        cb_cr_2 <= cb_sum[13] ? 8'd0 : cb_sum[12] ? 8'd255 : cb_sum[11:4];
+        cr_cr_2 <= cr_sum[13] ? 8'd0 : cr_sum[12] ? 8'd255 : cr_sum[11:4];
+        y1_2    <= y1_1; c1_2 <= c1_1; c2_2 <= c2_1; bm_2 <= bm_1; rm_2 <= rm_1; par_2 <= par_1;
+        // Stage yc3
+        clp_3   <= (lap_2 > lim_s2) ? lim_s2 : (lap_2 < -lim_s2) ? -lim_s2 : lap_2;
+        y1_3    <= y1_2;
+        cb_3    <= par_2 ? (crisp_e ? cb_cr_2 : bm_2) : c1_2;
+        cr_3    <= par_2 ? (crisp_e ? cr_cr_2 : rm_2) : c2_2;
+        // Stage yc4
+        full_cand <= {crisp_e ? (y_cr4[10] ? 8'd0 : |y_cr4[9:8] ? 8'd255 : y_cr4[7:0]) : y1_3, cb_3, cr_3};
+
+        if (wr_fa) begin fill_left <= 3'd7; col_sent <= 10'd0; col_done <= 1'b0; end
+        else if (adv_fa) begin
+            if (fill_left != 3'd0) begin
+                fill_left <= fill_left - 3'd1;
+                full_b    <= full_cand;
+                full_a    <= full_cand;
+            end else begin
+                full_a <= full_b;
+                if (!col_done) begin
+                    full_b   <= full_cand;
+                    col_sent <= col_sent + 10'd1;
+                    if (col_sent == 10'd718) col_done <= 1'b1;
+                end
+            end
+        end
+    end
+
+    // ------------------------------------------------------------ mix two columns
+    reg [4:0]  shares [0:20] /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] full_a1 /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] full_a2 /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] full_a3 /* synthesis syn_srlstyle = "registers" */;
+    integer    i;
+    always @* shares[0] = share;
+    always @(posedge clk) for (i = 0; i < 20; i = i + 1) shares[i + 1] <= shares[i];
+    always @(posedge clk) begin full_a1 <= full_a; full_a2 <= full_a1; full_a3 <= full_a2; end
+    wire [23:0] mixed;
+    genvar g;
+    generate for (g = 0; g < 3; g = g + 1) begin : part_of
+        reg signed [8:0]  d1, d2;
+        reg signed [5:0]  w2;
+        reg signed [14:0] p3;
+        reg [7:0]         m4;
+        wire signed [14:0] sum = $signed({3'b000, full_a3[8*g +: 8], 4'd8}) + p3;
+        always @(posedge clk) begin
+            d1 <= {1'b0, full_b[8*g +: 8]} - {1'b0, full_a[8*g +: 8]};
+            d2 <= d1;
+            w2 <= {1'b0, shares[20]};
+            p3 <= d2 * w2;
+            m4 <= sum[11:4];
+        end
+        assign mixed[8*g +: 8] = m4;
+    end endgenerate
+
+    // ------------------------------------------------------------ 9-bit BT.601 matrix (Full 0-255 / TV Limited 16-235)
+    reg signed [8:0]  y8, cb8, cr8;
+    reg signed [20:0] yy9, rr9, gr9, gb9, bb9, yy10, rr10, g10, bb10, r11, g11, b11;
+    function [7:0] clip_rgb(input signed [20:0] v, input lim);
+        reg signed [11:0] q;
+        begin
+            q = v[20:9];
+            if (lim)
+                clip_rgb = (q < 12'sd16) ? 8'd16 : (q > 12'sd235) ? 8'd235 : q[7:0];
+            else
+                clip_rgb = q[11] ? 8'd0 : |q[10:8] ? 8'd255 : q[7:0];
+        end
+    endfunction
+    reg [7:0] r12, g12, b12;
+    reg [7:0] r13, g13, b13, luma13;
+    reg [7:0] r14, g14, b14;
+    reg [16:0] bloom_p14;
+    reg [7:0] r15, g15, b15, r15b, g15b, b15b;
+    reg [7:0] r15_m, g15_m, b15_m;
+    reg [8:0] g_eff15_r, g_eff15_g, g_eff15_b;
+    reg [7:0] r16 /* synthesis syn_preserve = 1 */;
+    reg [7:0] g16 /* synthesis syn_preserve = 1 */;
+    reg [7:0] b16 /* synthesis syn_preserve = 1 */;
+    reg [16:0] r_sc_q, g_sc_q, b_sc_q;
+    reg signed [10:0] c_yy, c_rr, c_gr, c_gb;
+    wire [9:0]  g_sum = {1'b0, g_dark} + {2'b00, bloom_p14[16:9]};
+
+    // ------------------------------------------------------------ Built-in BARS / GRID calibration patterns
+    // Token computed at (x_turn, y_turn) and delayed by PICTURE_DELAY-2 clocks to match rgb stage.
+    // pat_tok: [0] grid_hi, [1] grid_mid, [4:2] bar_idx / ramp[3:0]
+    reg [2:0] pat_bar, pat_bar_r;
+    reg [3:0] pat_ramp, pat_ramp_r;
+    reg       pat_bot, pat_hi, pat_mid, pat_bot_r, pat_hi_r, pat_mid_r;
+    always @* begin
+        pat_bot = y_turn >= ({1'b0, v_act_e[10:1]} + {2'b00, v_act_e[10:2]}); // bottom 1/4
+        if (h_act_e == 12'd1280) begin
+            pat_bar  = (x_turn < 12'd160) ? 3'd0 : (x_turn < 12'd320) ? 3'd1 : (x_turn < 12'd480) ? 3'd2
+                     : (x_turn < 12'd640) ? 3'd3 : (x_turn < 12'd800) ? 3'd4 : (x_turn < 12'd960) ? 3'd5
+                     : (x_turn < 12'd1120) ? 3'd6 : 3'd7;
+            pat_ramp = x_turn[10] ? 4'd15 : x_turn[9:6];
+        end else begin
+            pat_bar  = (x_turn < 12'd240) ? 3'd0 : (x_turn < 12'd480) ? 3'd1 : (x_turn < 12'd720) ? 3'd2
+                     : (x_turn < 12'd960) ? 3'd3 : (x_turn < 12'd1200) ? 3'd4 : (x_turn < 12'd1440) ? 3'd5
+                     : (x_turn < 12'd1680) ? 3'd6 : 3'd7;
+            pat_ramp = (x_turn < 12'd120) ? 4'd0 : (x_turn < 12'd240) ? 4'd1 : (x_turn < 12'd360) ? 4'd2
+                     : (x_turn < 12'd480) ? 4'd3 : (x_turn < 12'd600) ? 4'd4 : (x_turn < 12'd720) ? 4'd5
+                     : (x_turn < 12'd840) ? 4'd6 : (x_turn < 12'd960) ? 4'd7 : (x_turn < 12'd1080) ? 4'd8
+                     : (x_turn < 12'd1200) ? 4'd9 : (x_turn < 12'd1320) ? 4'd10 : (x_turn < 12'd1440) ? 4'd11
+                     : (x_turn < 12'd1560) ? 4'd12 : (x_turn < 12'd1680) ? 4'd13 : (x_turn < 12'd1800) ? 4'd14 : 4'd15;
+        end
+        pat_hi  = (x_turn == 12'd0) || (x_turn == h_act_e - 12'd1)
+                || (y_turn == 11'd0) || (y_turn == v_act_e - 11'd1)
+                || (x_turn == {1'b0, h_act_e[11:1]}) || (y_turn == {1'b0, v_act_e[10:1]});
+        pat_mid = (x_turn[5:0] == 6'd0) || (y_turn[5:0] == 6'd0);
+    end
+    reg [6:0] pat_pipe [0:PICTURE_DELAY-4] /* synthesis syn_srlstyle = "registers" */;
+    reg [PICTURE_DELAY-4:0] framed /* synthesis syn_srlstyle = "registers" */;
+    integer p;
+    wire [6:0] pat_now = pat_pipe[PICTURE_DELAY-4];
+    wire [7:0] p_lo    = tv_e ? 8'd16 : 8'd0;
+    wire [7:0] p_hi    = tv_e ? 8'd235 : 8'd255;
+    wire [7:0] p_mid   = 8'd120;
+    // Pure shift-add *14 (16-2) saves 0.5 DSP & eliminates combinational DSP path
+    wire [7:0] p_ramp  = tv_e ? (8'd16 + ({pat_now[3:0], 4'd0} - {3'd0, pat_now[3:0], 1'b0})) : {pat_now[3:0], pat_now[3:0]};
+    reg [23:0] pat_rgb;
+    always @* begin
+        if (pat_e == 2'd1) begin
+            if (pat_now[4])
+                pat_rgb = {p_ramp, p_ramp, p_ramp};
+            else case (pat_now[2:0])
+                3'd0:    pat_rgb = {p_hi, p_hi, p_hi};
+                3'd1:    pat_rgb = {p_hi, p_hi, p_lo};
+                3'd2:    pat_rgb = {p_lo, p_hi, p_hi};
+                3'd3:    pat_rgb = {p_lo, p_hi, p_lo};
+                3'd4:    pat_rgb = {p_hi, p_lo, p_hi};
+                3'd5:    pat_rgb = {p_hi, p_lo, p_lo};
+                3'd6:    pat_rgb = {p_lo, p_lo, p_hi};
+                default: pat_rgb = {p_lo, p_lo, p_lo};
+            endcase
+        end else if (pat_e == 2'd2) begin
+            pat_rgb = pat_now[6] ? {p_hi, p_hi, p_hi} : pat_now[5] ? {p_mid, p_mid, p_mid} : {p_lo, p_lo, p_lo};
+        end else
+            pat_rgb = 24'h000000;
+    end
+
+    always @(posedge clk) begin
+        y8   <= {1'b0, mixed[23:16]} - 9'd16;
+        cb8  <= {1'b0, mixed[15:8]} - 9'd128;
+        cr8  <= {1'b0, mixed[7:0]} - 9'd128;
+        // 9-bit BT.601 coefficients (registered so tv_e never hits DSP B-port directly)
+        c_yy <= tv_e ? 11'sd512 : 11'sd596;
+        c_rr <= tv_e ? 11'sd701 : 11'sd817;
+        c_gr <= tv_e ? 11'sd357 : 11'sd416;
+        c_gb <= tv_e ? 11'sd172 : 11'sd201;
+        yy9  <= y8  * c_yy;
+        rr9  <= cr8 * c_rr;
+        gr9  <= cr8 * c_gr;
+        gb9  <= cb8 * c_gb;
+        // 1033 = 1024 + 8 + 1 (Full), 886 = 1024 - 128 - 8 - 2 (TV Limited) — 0 DSP!
+        bb9  <= tv_e
+              ? (($signed({{12{cb8[8]}}, cb8}) <<< 10) - ($signed({{12{cb8[8]}}, cb8}) <<< 7)
+                 - ($signed({{12{cb8[8]}}, cb8}) <<< 3) - ($signed({{12{cb8[8]}}, cb8}) <<< 1))
+              : (($signed({{12{cb8[8]}}, cb8}) <<< 10) + ($signed({{12{cb8[8]}}, cb8}) <<< 3)
+                 + $signed({{12{cb8[8]}}, cb8}));
+        yy10 <= yy9 + (tv_e ? 21'sd8448 : 21'sd256);
         rr10 <= rr9;
         g10  <= gr9 + gb9;
         bb10 <= bb9;
         r11  <= yy10 + rr10;
         g11  <= yy10 - g10;
         b11  <= yy10 + bb10;
-        framed <= {framed[1:0], x >= LEFT && x < LEFT + WIDTH};
-        rgb  <= !shown ? 24'h101030 : !framed[2] ? 24'h000000 : {clip(r11), clip(g11), clip(b11)};
+        r12  <= clip_rgb(r11, tv_e);
+        g12  <= clip_rgb(g11, tv_e);
+        b12  <= clip_rgb(b11, tv_e);
+
+        // Scanline stage 1: luma
+        r13       <= r12; g13 <= g12; b13 <= b12;
+        luma13    <= (r12 >> 2) + (g12 >> 1) + (b12 >> 2);
+        // Scanline stage 2: bloom DSP multiply
+        r14       <= r13; g14 <= g13; b14 <= b13;
+        bloom_p14 <= g_inv * {1'b0, luma13};
+        // Scanline stage 3: clamp effective gain (dedicated fanout-1 regs pack into DSP AREG/BREG/OREG)
+        r15       <= r14; g15 <= g14; b15 <= b14;
+        r15_m     <= r14; g15_m <= g14; b15_m <= b14;
+        g_eff15_r <= (scan_e == 2'd0) ? 9'd256 : (g_sum >= 10'd256 ? 9'd256 : g_sum[8:0]);
+        g_eff15_g <= (scan_e == 2'd0) ? 9'd256 : (g_sum >= 10'd256 ? 9'd256 : g_sum[8:0]);
+        g_eff15_b <= (scan_e == 2'd0) ? 9'd256 : (g_sum >= 10'd256 ? 9'd256 : g_sum[8:0]);
+        // Scanline stage 3b: registered DSP multiply
+        r15b      <= r15; g15b <= g15; b15b <= b15;
+        r_sc_q    <= r15_m * g_eff15_r;
+        g_sc_q    <= g15_m * g_eff15_g;
+        b_sc_q    <= b15_m * g_eff15_b;
+        // Scanline stage 4: apply gain (bit-exact bypass when scan_e == 0)
+        r16       <= (scan_e == 2'd0) ? r15b : r_sc_q[15:8];
+        g16       <= (scan_e == 2'd0) ? g15b : g_sc_q[15:8];
+        b16       <= (scan_e == 2'd0) ? b15b : b_sc_q[15:8];
+
+        pat_bar_r  <= pat_bar;
+        pat_ramp_r <= pat_ramp;
+        pat_bot_r  <= pat_bot;
+        pat_hi_r   <= pat_hi;
+        pat_mid_r  <= pat_mid;
+        pat_pipe[0] <= {pat_hi_r, pat_mid_r, pat_bot_r, pat_bot_r ? pat_ramp_r : {1'b0, pat_bar_r}};
+        for (p = 0; p < PICTURE_DELAY - 4; p = p + 1) pat_pipe[p + 1] <= pat_pipe[p];
+        framed <= {framed[PICTURE_DELAY-5:0], running};
+        rgb    <= (pat_e != 2'd0) ? pat_rgb
+                : !shown_e ? 24'h101030
+                : !framed[PICTURE_DELAY-4] ? (tv_e ? 24'h101010 : 24'h000000)
+                : {r16, g16, b16};
     end
 endmodule

@@ -34,14 +34,24 @@ module top (
     reg [1:0] pressed = 0;
     always @(posedge clk) pressed <= {pressed[0], button};
 
-    wire [11:0] x;
-    wire [10:0] y;
+    wire [11:0] x, x_ext;
+    wire [10:0] y, y_ext;
     wire [23:0] rgb;
     wire        strobe;
     wire [15:0] left, right;
-    wire [9:0]  word [0:2];
+    wire [9:0]  word [0:3];
     pattern pattern (clk, reset, x, y, rgb, strobe, left, right);
-    hdmi_tx tx (clk, reset, 12'd2200, 11'd1125, 5'd0, 1'b0, 1'b0, !pressed[1], x, y, rgb, 20'd148750, strobe, left, right, word[0], word[1], word[2]);
+    wire        half;
+    wire [11:0] h_active, h_total, h_sync, h_sync_end;
+    wire [10:0] v_active, v_total, v_sync, v_sync_end;
+    wire [4:0]  lines;
+    wire [1:0]  stretch;
+    wire [7:0]  shape, code;
+    formats formats (clk, 2'd1, 2'd0, 1'b0, half, h_active, h_total, h_sync, h_sync_end, v_active, v_total, v_sync, v_sync_end,
+                     lines, stretch, shape, code);
+    wire        even, odd;
+    hdmi_tx tx (clk, reset, half, h_active, h_total, h_sync, h_sync_end, v_active, v_total, v_sync, v_sync_end,
+                5'd0, stretch, shape, code, 1'b0, !pressed[1], 1'b0, x, y, x_ext, y_ext, even, odd, rgb, 20'd148750, strobe, left, right, word[0], word[1], word[2], word[3]);
 
     genvar i;
     generate
@@ -49,7 +59,7 @@ module top (
             pair pair (clk, clk_x5, reset, word[i], tmds_p[i], tmds_n[i]);
         end
     endgenerate
-    pair pair_clk (clk, clk_x5, reset, 10'b0000011111, tmds_clk_p, tmds_clk_n);
+    pair pair_clk (clk, clk_x5, reset, word[3], tmds_clk_p, tmds_clk_n);
 
     reg [26:0] blink = 0;
     always @(posedge clk) blink <= blink + 27'd1;

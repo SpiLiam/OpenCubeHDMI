@@ -1,189 +1,452 @@
 // SPDX-FileCopyrightText: 2026 SpiLiam
 // SPDX-License-Identifier: CERN-OHL-S-2.0
 // Source: https://github.com/SpiLiam/OpenCubeHDMI
-// HDMI transmitter for 1920x1080 at 50 or 60 Hz with stereo sound, in small pipelined
-// steps so that it holds 148.5 MHz in a Gowin GW5A.
+// HDMI transmitter with stereo sound, in small pipelined steps so that it holds 178 MHz in a Gowin GW5A.
 //
-// The picture source sees (x, y) and must answer with rgb PICTURE_DELAY clocks
-// later. Every blanking line carries one data island of two packets:
-//   1st: a sound sample, or nothing      2nd: clock, picture or sound information
+// The picture source sees (x, y) and must answer with rgb PICTURE_DELAY clocks later. Every line carries one packet in its
+// blanking: two sound samples when there are two, else clock, picture or sound information, else nothing.
+//
+// With `half`, a point lasts two clocks and each bit is sent twice. Most registers then simply hold each value for two
+// clocks. Those that count or accumulate move once a point: `even` is 1 in the last clock of the values that come an even
+// number of clocks after x, `odd` in that of the others. Without `half`, both are always 1.
 module hdmi_tx #(
     parameter PICTURE_DELAY = 4,
-    // 128 x fs = pixel clock x N / cts
+    // 128 x fs = point rate x N / cts
     parameter [19:0] N = 20'd6144
 ) (
     input  wire        clk,
     input  wire        reset,
-    input  wire [11:0] h_total,        // clocks a line: 2200 at 60 Hz, 2640 at 50, or a little off
-    input  wire [10:0] v_total,        // lines a picture: 1125
-    input  wire [4:0]  extra,          // so many lines of blanking last one clock more, to keep in step with a source
-    input  wire        fifty,          // what to tell the screen: 50 Hz
+    input  wire        half,
+    input  wire [11:0] h_active, h_total, h_sync, h_sync_end,           // see formats
+    input  wire [10:0] v_active, v_total, v_sync, v_sync_end,
+    input  wire [4:0]  extra,          // so many lines of blanking last `stretch` points more, to keep in step with a source
+    input  wire [1:0]  stretch,
+    input  wire [7:0]  shape, code,
     input  wire        restart,        // jump to the start of the last line of blanking
     input  wire        sound_on,       // 0: plain DVI, for finding out what a screen refuses
+    input  wire        tv_range,       // 0: Full 0-255, 1: TV Limited 16-235 (AVI Q field)
     output reg  [11:0] x,
     output reg  [10:0] y,
+    output reg  [11:0] x_ext /* synthesis syn_preserve = 1 */,
+    output reg  [10:0] y_ext /* synthesis syn_preserve = 1 */,
+    output reg         even, odd,
     input  wire [23:0] rgb,
     input  wire [19:0] cts,
     input  wire        sample_strobe,  // one clock per sound sample
     input  wire [15:0] left,
     input  wire [15:0] right,
-    output wire [9:0]  tmds0,          // blue, green, red; bit 0 leaves first
-    output wire [9:0]  tmds1,
-    output wire [9:0]  tmds2
+    output reg  [9:0]  tmds0,          // blue, green, red, clock; bit 0 leaves first
+    output reg  [9:0]  tmds1,
+    output reg  [9:0]  tmds2,
+    output reg  [9:0]  tmds_clock
 );
-    localparam H_ACTIVE = 1920;
-    localparam V_ACTIVE = 1080, V_SYNC = 1084, V_SYNC_END = 1089;
-    // data island: preamble 8, guard 2, two packets of 32, guard 2
-    localparam I_PREAMBLE = 1928, I_GUARD = 1936, I_DATA = 1938, I_GUARD2 = 2002, I_END = 2004;
+    // after the picture: preamble 8, guard 2, packet of 32, guard 2
+    localparam I_PREAMBLE = 4, I_GUARD = 12, I_DATA = 14, I_GUARD2 = 46, I_END = 48;
 
     // ------------------------------------------------------------ position
-    reg        last_x, last_y, longer;
-    reg [11:0] h_end, h_sync, h_sync_end, h_pre, h_guard;
+    // Local registered copies of formats bounds decouple cross-module routing.
+    reg [11:0] h_act_t  /* synthesis syn_preserve = 1 */;
+    reg [11:0] h_tot_t  /* synthesis syn_preserve = 1 */;
+    reg [11:0] h_syn_t  /* synthesis syn_preserve = 1 */;
+    reg [11:0] h_syne_t /* synthesis syn_preserve = 1 */;
+    reg [10:0] v_act_t  /* synthesis syn_preserve = 1 */;
+    reg [10:0] v_tot_t  /* synthesis syn_preserve = 1 */;
+    reg [10:0] v_syn_t  /* synthesis syn_preserve = 1 */;
+    reg [10:0] v_syne_t /* synthesis syn_preserve = 1 */;
+    reg [4:0]  extra_t   /* synthesis syn_preserve = 1 */;
+    reg [1:0]  stretch_t /* synthesis syn_preserve = 1 */;
+    reg [7:0]  shape_t   /* synthesis syn_preserve = 1 */;
+    reg [7:0]  code_t    /* synthesis syn_preserve = 1 */;
+    reg        tv_range_t /* synthesis syn_preserve = 1 */;
+    // Local registered restart/reset cuts cross-module fanout into x_ext/aud_fifo CE/RESET.
+    reg        restart_r /* synthesis syn_preserve = 1 */;
+    reg        rst_aud   /* synthesis syn_preserve = 1 */;
+    // Defer restart if currently inside a Data Island so packets are never truncated,
+    // and track elapsed pixel clocks so the restarted line lands at the exact 0-clock phase.
+    reg        restart_pend;
+    reg [5:0]  restart_delay;
+    wire       in_island_zone = island_pre || island_guard || island;
+    wire       do_restart     = (restart_r || restart_pend) && !in_island_zone;
+    // Local registered reset/restart decouples global reset from stage 2, island & x/y regs.
+    reg        rst_tx   /* synthesis syn_preserve = 1 */;
+    reg        rst_tx_i /* synthesis syn_preserve = 1 */;
+    reg        rst_pos  /* synthesis syn_preserve = 1 */;
+    reg        rst_ext  /* synthesis syn_preserve = 1 */;
+    // Dedicated preserved copies of even/odd keep fanout low and prevent cross-module register merging.
+    reg        last_x, last_y, longer, longer_ge, longer_lt;
+    reg        last_x_cmp /* synthesis syn_preserve = 1 */;
+    reg        last_x_pkt /* synthesis syn_preserve = 1 */;
+    reg        last_x_ext /* synthesis syn_preserve = 1 */;
+    reg        last_y_ext /* synthesis syn_preserve = 1 */;
+    reg [10:0] next_y, next_y_ext;
+    reg [10:0] y_cmp /* synthesis syn_preserve = 1 */;
+    reg [10:0] y_pkt /* synthesis syn_preserve = 1 */;
+    reg [11:0] h_end, h_short, h_long;
+    reg [11:0] h_end_ext /* synthesis syn_preserve = 1 */;
+    reg [10:0] v_last, long_start, long_end;
+    reg [10:0] v_last_ext /* synthesis syn_preserve = 1 */;
+    reg        half_pos /* synthesis syn_preserve = 1 */;
+    reg        half_out /* synthesis syn_preserve = 1 */;
+    reg        even_pos  /* synthesis syn_preserve = 1 */ = 1'b0;
+    reg        even_pkt  /* synthesis syn_preserve = 1 */ = 1'b0;
+    reg        odd_pkt   /* synthesis syn_preserve = 1 */ = 1'b1;
+    reg        even_out  /* synthesis syn_preserve = 1 */ = 1'b0;
+    reg        odd_out   /* synthesis syn_preserve = 1 */ = 1'b1;
+    reg        even_l0   /* synthesis syn_preserve = 1 */ = 1'b0;
+    reg        odd_l0    /* synthesis syn_preserve = 1 */ = 1'b1;
+    reg        even_l1   /* synthesis syn_preserve = 1 */ = 1'b0;
+    reg        odd_l1    /* synthesis syn_preserve = 1 */ = 1'b1;
+    reg        even_l2   /* synthesis syn_preserve = 1 */ = 1'b0;
+    reg        odd_l2    /* synthesis syn_preserve = 1 */ = 1'b1;
+    reg        even_ext  /* synthesis syn_preserve = 1 */ = 1'b0;
+    reg        odd_ext   /* synthesis syn_preserve = 1 */ = 1'b1;
+    initial begin even = 0; odd = 1; end
     always @(posedge clk) begin
-        h_sync     <= h_total - 12'd192;
-        h_sync_end <= h_total - 12'd148;
-        h_pre      <= h_total - 12'd10;
-        h_guard    <= h_total - 12'd2;
-        longer     <= y >= 11'd1090 && y < 11'd1090 + {6'd0, extra};
-        h_end      <= longer ? h_total - 12'd1 : h_total - 12'd2;
-        last_x     <= x == h_end;
-        last_y     <= y == v_total - 11'd1;
+        h_act_t    <= h_active;
+        h_tot_t    <= h_total;
+        h_syn_t    <= h_sync;
+        h_syne_t   <= h_sync_end;
+        v_act_t    <= v_active;
+        v_tot_t    <= v_total;
+        v_syn_t    <= v_sync;
+        v_syne_t   <= v_sync_end;
+        extra_t    <= extra;
+        stretch_t  <= stretch;
+        shape_t    <= shape;
+        code_t     <= code;
+        tv_range_t <= tv_range;
+        restart_r  <= restart;
+        rst_aud    <= reset;
         if (reset) begin
-            x <= 0; y <= 0;
-        end else if (restart) begin
-            x <= 0; y <= v_total - 11'd1;
-            last_x <= 1'b0;
-        end else if (last_x) begin
-            x <= 0;
-            y <= last_y ? 11'd0 : y + 11'd1;
-        end else
-            x <= x + 12'd1;
-    end
-
-    // ------------------------------------------------------------ what each clock sends (stage 1)
-    reg hs, vs, active, video_pre, video_guard, island_pre, island_guard, island, island_first, packet_start, next_line_active;
-    reg vs_line;
-    always @(posedge clk) begin
-        next_line_active <= last_y || y < V_ACTIVE - 1;
-        if (reset) vs_line <= 1'b0;
-        else if (x == h_sync - 12'd1) vs_line <= y >= V_SYNC && y < V_SYNC_END;  // changes with the horizontal sync
-        hs           <= x >= h_sync && x < h_sync_end;
-        vs           <= vs_line;
-        active       <= x < H_ACTIVE && y < V_ACTIVE;
-        video_pre    <= x >= h_pre && x < h_guard && next_line_active;
-        video_guard  <= x >= h_guard && next_line_active;
-        island_pre   <= x >= I_PREAMBLE && x < I_GUARD;
-        island_guard <= (x >= I_GUARD && x < I_DATA) || (x >= I_GUARD2 && x < I_END);
-        island       <= x >= I_DATA && x < I_GUARD2;
-        island_first <= x == I_DATA;
-        packet_start <= x == I_DATA || x == I_DATA + 32;
-    end
-
-    // ------------------------------------------------------------ sound samples
-    // At most one sample a line: 48000 a second for 67500 lines.
-    reg [15:0] left_held, right_held;
-    reg        sample_new, sample_waiting;
-    reg        load_first, load_second, prepare, taken;
-    always @(posedge clk) begin
-        prepare     <= x == H_ACTIVE;        // the packets of this line are chosen here...
-        load_first  <= x == I_DATA - 2;      // ...and enter the shift registers here
-        load_second <= x == I_DATA + 30;
-        taken       <= prepare && sample_waiting;
-        sample_new  <= sample_strobe;        // one clock later: its parity must be ready too
-        if (reset)              sample_waiting <= 1'b0;
-        else if (sample_new)    sample_waiting <= 1'b1;
-        else if (prepare)       sample_waiting <= 1'b0;
-        if (sample_strobe) begin
-            left_held  <= left;
-            right_held <= right;
+            restart_pend  <= 1'b0;
+            restart_delay <= 6'd0;
+        end else if (do_restart) begin
+            restart_pend  <= 1'b0;
+            restart_delay <= 6'd0;
+        end else if (restart_r || restart_pend) begin
+            restart_pend  <= 1'b1;
+            if (even_pos && !(&restart_delay)) restart_delay <= restart_delay + 6'd1;
+        end
+        rst_tx     <= reset || do_restart;
+        rst_tx_i   <= reset || do_restart;
+        rst_pos    <= reset;
+        rst_ext    <= reset;
+        half_pos   <= half;
+        half_out   <= half;
+        even       <= !half || !even;
+        odd        <= !half || even;
+        even_pos   <= !half || !even_pos;
+        even_pkt   <= !half || !even_pkt;
+        odd_pkt    <= !half || even_pkt;
+        even_out   <= !half || !even_out;
+        odd_out    <= !half || even_out;
+        even_l0    <= !half || !even_l0;
+        odd_l0     <= !half || even_l0;
+        even_l1    <= !half || !even_l1;
+        odd_l1     <= !half || even_l1;
+        even_l2    <= !half || !even_l2;
+        odd_l2     <= !half || even_l2;
+        even_ext   <= !half || !even_ext;
+        odd_ext    <= !half || even_ext;
+        h_short    <= h_tot_t - (half_pos ? 12'd1 : 12'd2);
+        h_long     <= h_short + {10'd0, stretch_t};
+        long_start <= v_act_t + 11'd10;
+        long_end   <= long_start + {6'd0, extra_t};
+        v_last     <= v_tot_t - 11'd1;
+        v_last_ext <= v_tot_t - 11'd1;
+        longer_ge  <= y_cmp >= long_start;
+        longer_lt  <= y_cmp < long_end;
+        longer     <= longer_ge && longer_lt;
+        h_end      <= longer ? h_long : h_short;
+        h_end_ext  <= longer ? h_long : h_short;
+        last_x     <= x == h_end;
+        last_x_cmp <= x == h_end;
+        last_x_pkt <= x == h_end;
+        last_y     <= y == v_last;
+        last_x_ext <= x_ext == h_end_ext;
+        last_y_ext <= y_ext == v_last_ext;
+        // Precompute next_y unconditionally (y changes only once per line) to drop the 11-bit adder from y's critical path.
+        next_y     <= last_y ? 11'd0 : y + 11'd1;
+        next_y_ext <= last_y_ext ? 11'd0 : y_ext + 11'd1;
+        if (rst_pos) begin
+            x <= 12'd0; y <= 11'd0; y_cmp <= 11'd0; y_pkt <= 11'd0;
+        end else if (do_restart) begin
+            x <= {6'd0, restart_delay}; y <= v_last; y_cmp <= v_last; y_pkt <= v_last;
+            last_x <= 1'b0; last_x_cmp <= 1'b0; last_x_pkt <= 1'b0;
+        end else if (even_pos) begin
+            if (last_x) begin
+                x <= 12'd0;
+                y <= next_y;
+            end else
+                x <= x + 12'd1;
+            if (last_x_cmp) y_cmp <= next_y;
+            if (last_x_pkt) y_pkt <= next_y;
+        end
+        if (rst_ext) begin
+            x_ext <= 12'd0; y_ext <= 11'd0;
+        end else if (do_restart) begin
+            x_ext <= {6'd0, restart_delay}; y_ext <= v_last_ext;
+            last_x_ext <= 1'b0;
+        end else if (even_ext) begin
+            if (last_x_ext) begin
+                x_ext <= 12'd0;
+                y_ext <= next_y_ext;
+            end else
+                x_ext <= x_ext + 12'd1;
         end
     end
 
-    // Channel status, 192 bits, one a sample: consumer, linear PCM, copying allowed,
-    // 48 kHz (bit 25), 16-bit words (bit 33).
-    reg [7:0] frame;
-    reg       status, block_start;
+    // ------------------------------------------------------------ stage 1: the places in the line where something changes
+    localparam [11:0] I_PRE = 12'd4, I_GRD = 12'd12, I_DAT = 12'd14, I_GRD2 = 12'd46, I_END_P = 12'd48;
+    reg [11:0] at_pre, at_guard, at_i_pre, at_i_guard, at_i_data, at_i_guard2, at_i_end;
+    reg [10:0] v_active_m1;
+    reg p_start, p_end, p_sync, p_sync_end, p_pre, p_guard, p_i_pre, p_i_guard, p_i_data, p_i_guard2, p_i_end;
+    reg row_active, row_sync, next_active, prepare;
+    reg row_sync_ge, row_sync_lt;
     always @(posedge clk) begin
-        if (reset)      frame <= 8'd0;
-        else if (taken) frame <= frame == 8'd191 ? 8'd0 : frame + 8'd1;
-        status      <= frame == 8'd2 || frame == 8'd25 || frame == 8'd33;
-        block_start <= frame == 8'd0;
+        at_pre      <= h_tot_t - 12'd10;
+        at_guard    <= h_tot_t - 12'd2;
+        at_i_pre    <= h_act_t + I_PRE;
+        at_i_guard  <= h_act_t + I_GRD;
+        at_i_data   <= h_act_t + I_DAT;
+        at_i_guard2 <= h_act_t + I_GRD2;
+        at_i_end    <= h_act_t + I_END_P;
+        v_active_m1 <= v_act_t - 11'd1;
+        p_start     <= x == 12'd0;
+        p_end       <= x == h_act_t;
+        p_sync      <= x == h_syn_t;
+        p_sync_end  <= x == h_syne_t;
+        p_pre       <= x == at_pre;
+        p_guard     <= x == at_guard;
+        p_i_pre     <= x == at_i_pre;
+        p_i_guard   <= x == at_i_guard;
+        p_i_data    <= x == at_i_data;
+        p_i_guard2  <= x == at_i_guard2;
+        p_i_end     <= x == at_i_end;
+        row_active  <= y_cmp < v_act_t;
+        row_sync_ge <= y_cmp >= v_syn_t;
+        row_sync_lt <= y_cmp < v_syne_t;
+        row_sync    <= row_sync_ge && row_sync_lt;
+        if (p_start) next_active <= last_y;
+        else if (y_cmp < v_active_m1) next_active <= 1'b1;
+        prepare     <= p_end && odd_pkt;    // one clock, whatever `half`
+    end
+    // ------------------------------------------------------------ stage 2: what each clock sends
+    reg hs, vs, active, video_pre, video_guard, island_pre, island_guard, island, island_first;
+    reg island_h   /* synthesis syn_preserve = 1 */;
+    reg island_s0a /* synthesis syn_preserve = 1 */;
+    reg island_s0b /* synthesis syn_preserve = 1 */;
+    reg island_s1a /* synthesis syn_preserve = 1 */;
+    reg island_s1b /* synthesis syn_preserve = 1 */;
+    reg island_s3a /* synthesis syn_preserve = 1 */;
+    reg island_s3b /* synthesis syn_preserve = 1 */;
+    always @(posedge clk) begin
+        if (p_sync)     begin hs <= 1'b1; vs <= row_sync; end
+        if (p_sync_end) hs <= 1'b0;
+        if (p_start)    begin active <= row_active; video_guard <= 1'b0; end
+        if (p_end)      active <= 1'b0;
+        if (p_pre)      video_pre <= next_active;
+        if (p_guard)    begin video_pre <= 1'b0; video_guard <= next_active; end
+        if (p_i_pre)    island_pre <= 1'b1;
+        if (p_i_guard)  begin island_pre <= 1'b0; island_guard <= 1'b1; end
+        if (p_i_data) begin
+            island_guard <= 1'b0;
+            island <= 1'b1; island_h <= 1'b1;
+            island_s0a <= 1'b1; island_s0b <= 1'b1;
+            island_s1a <= 1'b1; island_s1b <= 1'b1;
+            island_s3a <= 1'b1; island_s3b <= 1'b1;
+        end
+        if (p_i_guard2) begin
+            island <= 1'b0; island_h <= 1'b0;
+            island_s0a <= 1'b0; island_s0b <= 1'b0;
+            island_s1a <= 1'b0; island_s1b <= 1'b0;
+            island_s3a <= 1'b0; island_s3b <= 1'b0;
+            island_guard <= 1'b1;
+        end
+        if (p_i_end)    island_guard <= 1'b0;
+        island_first <= p_i_data;
+        if (rst_tx) begin
+            {hs, vs, active, video_pre, video_guard, island_pre, island_guard} <= 7'd0;
+        end
+        if (rst_tx_i) begin
+            {island, island_h, island_s0a, island_s0b, island_s1a, island_s1b, island_s3a, island_s3b} <= 8'd0;
+        end
     end
 
-    reg parity_l, parity_r;
+    // ------------------------------------------------------------ 4-pair audio FIFO (8 samples = 166.7 us)
+    // Absorbs 720p restart gaps and pre-settles IEC-60958 parities well before `prepare`.
+    reg        strobe_r;
+    reg [15:0] left_r, right_r;
+    reg [15:0] l_first, r_first;
+    reg [63:0] aud_fifo [0:3] /* synthesis syn_ramstyle = "registers" */;
+    reg [1:0]  wr_ptr, rd_ptr, head_settle;
+    reg [2:0]  aud_count;
+    reg [15:0] l0, r0, l1, r1;
+    reg        second, pair_ready;
+    wire       fifo_push = strobe_r && second;
+    wire       fifo_pop  = prepare && pair_ready;
     always @(posedge clk) begin
-        parity_l <= ^left_held ^ status;
-        parity_r <= ^right_held ^ status;
+        strobe_r <= sample_strobe;
+        left_r   <= left;
+        right_r  <= right;
+        // Keep data registers outside rst_aud so reset never drives 64+ data-FF CE pins.
+        if (strobe_r && !second) begin
+            l_first <= left_r;
+            r_first <= right_r;
+        end
+        if (fifo_push && aud_count < 3'd4)
+            aud_fifo[wr_ptr] <= {l_first, r_first, left_r, right_r};
+        {l0, r0, l1, r1} <= aud_fifo[rd_ptr];
+        if (rst_aud) begin
+            second <= 1'b0; wr_ptr <= 2'd0; rd_ptr <= 2'd0; aud_count <= 3'd0;
+            head_settle <= 2'd0; pair_ready <= 1'b0;
+        end else begin
+            if (strobe_r) begin
+                second <= !second;
+                if (second && aud_count < 3'd4) wr_ptr <= wr_ptr + 2'd1;
+            end
+            if (fifo_pop) rd_ptr <= rd_ptr + 2'd1;
+            case ({fifo_push && aud_count < 3'd4, fifo_pop})
+                2'b10:   aud_count <= aud_count + 3'd1;
+                2'b01:   aud_count <= aud_count - 3'd1;
+                default: ;
+            endcase
+            if (fifo_pop || (fifo_push && aud_count == 3'd0))
+                head_settle <= 2'd2;
+            else if (head_settle != 2'd0)
+                head_settle <= head_settle - 2'd1;
+            pair_ready <= (aud_count != 3'd0) && (head_settle == 2'd0) && !fifo_pop;
+        end
+    end
+
+    // Channel status, 192 bits, one a sample: consumer, linear PCM, copying allowed, 48 kHz (bit 25), 16-bit words (bit 33).
+    reg [6:0] frame;                    // of the pair, 96 of them
+    reg       status0, status1, block_start, pl0, pr0, pl1, pr1;
+    always @(posedge clk) begin
+        if (reset) frame <= 7'd0;
+        else if (loaded && is_sample) frame <= frame == 7'd95 ? 7'd0 : frame + 7'd1;
+        status0     <= frame == 7'd1;                       // bit 2
+        status1     <= frame == 7'd12 || frame == 7'd16;    // bits 25 and 33
+        block_start <= frame == 7'd0;
+        pl0 <= ^l0 ^ status0; pr0 <= ^r0 ^ status0;
+        pl1 <= ^l1 ^ status1; pr1 <= ^r1 ^ status1;
     end
 
     // ------------------------------------------------------------ packets
-    reg [23:0] first_head, second_head;
-    reg [55:0] first_sub, second_sub0, second_sub1;
-    reg        second_same;  // the four parts are alike (clock packet)
-    localparam [7:0] AVI_SUM = 8'h00 - (8'h82 + 8'h02 + 8'h0d + 8'h10 + 8'h28 + 8'h08 + 8'h10);
+    // What must be said waits for a line without sound. Chosen at the end of the picture line, then put into the shift
+    // registers, which compute the error correction on the way out.
     localparam [7:0] SND_SUM = 8'h00 - (8'h84 + 8'h01 + 8'h0a + 8'h01);
-    reg is_clock, is_avi, is_sound_info;
-    always @(posedge clk) begin
-        is_clock      <= y[5:0] == 6'd5;
-        is_avi        <= y == 11'd1090;
-        is_sound_info <= y == 11'd1091;
-        if (prepare) begin
-            first_head <= sample_waiting ? {3'b000, block_start, 4'b0000, 8'h01, 8'h02} : 24'h000000;
-            first_sub  <= sample_waiting ? {parity_r, status, 2'b00, parity_l, status, 2'b00,
-                                            right_held, 8'h00, left_held, 8'h00} : 56'd0;
-            second_same <= is_clock;
-            second_sub1 <= 56'd0;
-            if (is_clock) begin
-                second_head <= 24'h000001;
-                second_sub0 <= {N[7:0], N[15:8], 4'd0, N[19:16], cts[7:0], cts[15:8], 4'd0, cts[19:16], 8'h00};
-            end else if (is_avi) begin       // RGB 0-255, 16:9, picture code 16 or 31
-                second_head <= 24'h0d0282;
-                second_sub0 <= {8'h00, 8'h00, fifty ? 8'h1f : 8'h10, 8'h08, 8'h28, 8'h10, fifty ? AVI_SUM - 8'd15 : AVI_SUM};
-            end else if (is_sound_info) begin // two channels
-                second_head <= 24'h0a0184;
-                second_sub0 <= {40'd0, 8'h01, SND_SUM};
-            end else begin
-                second_head <= 24'h000000;
-                second_sub0 <= 56'd0;
-            end
-        end
-    end
-
-    // Shift registers with the error correction computed on the way out.
+    reg [7:0] avi_sum;
+    reg [5:0] acr_cnt;
+    reg [7:0] line_no_aud;
+    reg       want_avi_hit, want_snd_hit;
+    reg       want_clock, want_avi, want_sound;
+    reg       is_sample, is_clock, is_avi, is_sound, chosen, loaded, line_new;
+    // Replicate load enable across packet sub-registers to slash CE fanout at 178+ MHz.
+    reg       chosen_h   /* synthesis syn_preserve = 1 */;
+    reg       chosen_s0a /* synthesis syn_preserve = 1 */;
+    reg       chosen_s0b /* synthesis syn_preserve = 1 */;
+    reg       chosen_s1a /* synthesis syn_preserve = 1 */;
+    reg       chosen_s1b /* synthesis syn_preserve = 1 */;
+    reg       chosen_s3a /* synthesis syn_preserve = 1 */;
+    reg       chosen_s3b /* synthesis syn_preserve = 1 */;
     function [7:0] ecc1(input [7:0] e, input b);
         ecc1 = {1'b0, e[7:1]} ^ (e[0] ^ b ? 8'h83 : 8'h00);
     endfunction
-
     reg  [23:0] head;
-    reg  [55:0] sub0, sub1, sub3;            // sub3 stands for the 3rd and the 4th
+    reg  [55:0] sub0, sub1, sub3;       // sub3 stands for the 3rd and the 4th
     reg  [7:0]  head_ecc, ecc0, ecc1r, ecc3;
     reg  [4:0]  step;
-    reg         head_tail, sub_tail;         // now sending the correction bytes
-    reg         load, second;                // the next packet is made ready well before it is loaded
-    reg  [23:0] next_head;
-    reg  [55:0] next_sub0, next_sub1, next_sub3;
+    reg         head_tail, sub_tail;    // now sending the correction bytes
+    wire [55:0] clock_sub = {N[7:0], N[15:8], 4'd0, N[19:16], cts[7:0], cts[15:8], 4'd0, cts[19:16], 8'h00};
     always @(posedge clk) begin
-        second    <= load || (second && !prepare);
-        next_head <= second ? second_head : first_head;
-        next_sub0 <= second ? second_sub0 : first_sub;
-        next_sub1 <= !second ? 56'd0 : second_same ? second_sub0 : second_sub1;
-        next_sub3 <= !second ? 56'd0 : second_same ? second_sub0 : 56'd0;
-        load      <= load_first || load_second;
-        if (load) begin
-            head <= next_head;
-            sub0 <= next_sub0;
-            sub1 <= next_sub1;
-            sub3 <= next_sub3;
+        // HDMI 1.4b Auto Game Mode & Underscan: PB1=0x12 (S=10), PB3=0x88/0x84 (ITC=1, Q=10/01), PB5=0x30 (CN=11).
+        avi_sum      <= 8'h00 - (8'h82 + 8'h02 + 8'h0d + 8'h12 + (tv_range_t ? 8'h84 : 8'h88) + 8'h30) - shape_t - code_t;
+        line_new     <= p_start && odd_pkt;
+        want_avi_hit <= y_pkt == 11'd1;
+        want_snd_hit <= y_pkt == 11'd2;
+        // Exact 1000 Hz ACR rate at ALL resolutions (every 48 stereo samples), plus silent fallback.
+        if (strobe_r) begin
+            line_no_aud <= 8'd0;
+            if (acr_cnt == 6'd47) begin acr_cnt <= 6'd0; want_clock <= 1'b1; end
+            else acr_cnt <= acr_cnt + 6'd1;
+        end else if (line_new) begin
+            if (line_no_aud == 8'd127) begin line_no_aud <= 8'd0; want_clock <= 1'b1; end
+            else line_no_aud <= line_no_aud + 8'd1;
+        end
+        if (line_new && want_avi_hit) want_avi   <= 1'b1;
+        if (line_new && want_snd_hit) want_sound <= 1'b1;
+        chosen     <= 1'b0;
+        chosen_h   <= 1'b0;
+        chosen_s0a <= 1'b0;
+        chosen_s0b <= 1'b0;
+        chosen_s1a <= 1'b0;
+        chosen_s1b <= 1'b0;
+        chosen_s3a <= 1'b0;
+        chosen_s3b <= 1'b0;
+        if (prepare) begin
+            chosen     <= 1'b1;
+            chosen_h   <= 1'b1;
+            chosen_s0a <= 1'b1;
+            chosen_s0b <= 1'b1;
+            chosen_s1a <= 1'b1;
+            chosen_s1b <= 1'b1;
+            chosen_s3a <= 1'b1;
+            chosen_s3b <= 1'b1;
+            is_sample <= pair_ready;
+            is_clock  <= !pair_ready && want_clock;
+            is_avi    <= !pair_ready && !want_clock && want_avi;
+            is_sound  <= !pair_ready && !want_clock && !want_avi && want_sound;
+        end
+        if (chosen) begin
+            if (is_clock) want_clock <= 1'b0;
+            if (is_avi)   want_avi   <= 1'b0;
+            if (is_sound) want_sound <= 1'b0;
+        end
+        if (reset) begin {want_clock, want_avi, want_sound} <= 3'd0; acr_cnt <= 6'd0; line_no_aud <= 8'd0; end
+
+        loaded <= chosen;
+        if (chosen_h)
+            head <= is_sample ? {3'b000, block_start, 4'b0000, 8'h03, 8'h02} : is_clock ? 24'h000001
+                  : is_avi ? 24'h0d0282 : is_sound ? 24'h0a0184 : 24'h000000;
+        else if (island_h && even_pkt)
+            head <= {1'b0, head[23:1]};
+
+        if (chosen_s0a)
+            sub0[27:0] <= is_sample ? {4'h0, l0, 8'h00} : is_clock ? clock_sub[27:0]
+                        : is_avi ? {tv_range_t ? 4'h4 : 4'h8, shape_t, 8'h12, avi_sum}
+                        : is_sound ? {12'd0, 8'h01, SND_SUM} : 28'd0;
+        else if (island_s0a && even_pkt)
+            sub0[27:0] <= {sub0[29:28], sub0[27:2]};
+        if (chosen_s0b)
+            sub0[55:28] <= is_sample ? {pr0, status0, 2'b00, pl0, status0, 2'b00, r0, 4'h0} : is_clock ? clock_sub[55:28]
+                         : is_avi ? {8'h00, 8'h30, code_t, 4'h8} : 28'd0;
+        else if (island_s0b && even_pkt)
+            sub0[55:28] <= {2'b00, sub0[55:30]};
+        if (chosen_s1a)
+            sub1[27:0] <= is_sample ? {4'h0, l1, 8'h00} : is_clock ? clock_sub[27:0] : 28'd0;
+        else if (island_s1a && even_pkt)
+            sub1[27:0] <= {sub1[29:28], sub1[27:2]};
+        if (chosen_s1b)
+            sub1[55:28] <= is_sample ? {pr1, status1, 2'b00, pl1, status1, 2'b00, r1, 4'h0} : is_clock ? clock_sub[55:28] : 28'd0;
+        else if (island_s1b && even_pkt)
+            sub1[55:28] <= {2'b00, sub1[55:30]};
+        if (chosen_s3a)
+            sub3[27:0] <= is_clock ? clock_sub[27:0] : 28'd0;
+        else if (island_s3a && even_pkt)
+            sub3[27:0] <= {sub3[29:28], sub3[27:2]};
+        if (chosen_s3b)
+            sub3[55:28] <= is_clock ? clock_sub[55:28] : 28'd0;
+        else if (island_s3b && even_pkt)
+            sub3[55:28] <= {2'b00, sub3[55:30]};
+
+        if (chosen_h) begin
             head_ecc <= 0; ecc0 <= 0; ecc1r <= 0; ecc3 <= 0;
             step <= 0; head_tail <= 0; sub_tail <= 0;
-        end else begin
+        end else if (island_h && even_pkt) begin
             step      <= step + 5'd1;
             head_tail <= step >= 5'd23;
             sub_tail  <= step >= 5'd27;
-            head <= {1'b0, head[23:1]};
-            sub0 <= {2'b00, sub0[55:2]};
-            sub1 <= {2'b00, sub1[55:2]};
-            sub3 <= {2'b00, sub3[55:2]};
             head_ecc <= head_tail ? {1'b0, head_ecc[7:1]} : ecc1(head_ecc, head[0]);
             ecc0  <= sub_tail ? {2'b00, ecc0[7:2]}  : ecc1(ecc1(ecc0, sub0[0]), sub0[1]);
             ecc1r <= sub_tail ? {2'b00, ecc1r[7:2]} : ecc1(ecc1(ecc1r, sub1[0]), sub1[1]);
@@ -195,51 +458,73 @@ module hdmi_tx #(
     wire [1:0] b1 = sub_tail ? ecc1r[1:0] : sub1[1:0];
     wire [1:0] b3 = sub_tail ? ecc3[1:0]  : sub3[1:0];
 
-    // ------------------------------------------------------------ stage 2: the 4-bit words of blanking
+    // ------------------------------------------------------------ stage 3: the 4-bit words of blanking
     // kind: 0 control, 1 picture, 2 island, 3 island guard, 4 picture guard
-    reg [2:0] kind2;
+    reg       sound_on_t /* synthesis syn_preserve = 1 */;
+    reg [2:0] kind;
     reg [3:0] w0, w1, w2;
     always @(posedge clk) begin
-        kind2 <= active ? 3'd1 : !sound_on ? 3'd0 : island ? 3'd2 : island_guard ? 3'd3 : video_guard ? 3'd4 : 3'd0;
-        if (island && sound_on) begin
+        sound_on_t <= sound_on;
+        kind <= active ? 3'd1 : !sound_on_t ? 3'd0 : island ? 3'd2 : island_guard ? 3'd3 : video_guard ? 3'd4 : 3'd0;
+        if (island && sound_on_t) begin
             w0 <= {!island_first, head_bit, vs, hs};
             w1 <= {b3[0], b3[0], b1[0], b0[0]};
             w2 <= {b3[1], b3[1], b1[1], b0[1]};
         end else begin
             w0 <= {2'b11, vs, hs};
-            w1 <= {3'b000, sound_on && (video_pre || island_pre)};
-            w2 <= {3'b000, sound_on && island_pre};
+            w1 <= {3'b000, sound_on_t && (video_pre || island_pre)};
+            w2 <= {3'b000, sound_on_t && island_pre};
         end
     end
 
     // ------------------------------------------------------------ line up with the picture
-    // The picture answers PICTURE_DELAY clocks after (x, y); blanking is ready after 2.
-    localparam WAIT = PICTURE_DELAY - 2;
+    localparam WAIT = PICTURE_DELAY - 3;
     // plain registers: the Gowin tool would otherwise make slower shift memories of these and of the ones in tmds_lane
     reg [14:0] line_up [0:WAIT] /* synthesis syn_srlstyle = "registers" */;
     integer i;
-    always @* line_up[0] = {kind2, w2, w1, w0};
+    always @* line_up[0] = {kind, w2, w1, w0};
     always @(posedge clk) for (i = 0; i < WAIT; i = i + 1) line_up[i + 1] <= line_up[i];
     wire [14:0] now = line_up[WAIT];
 
-    tmds_lane #(0) lane0 (clk, now[14:12], now[3:0],  rgb[7:0],   tmds0);
-    tmds_lane #(1) lane1 (clk, now[14:12], now[7:4],  rgb[15:8],  tmds1);
-    tmds_lane #(2) lane2 (clk, now[14:12], now[11:8], rgb[23:16], tmds2);
+    // The words reach the last step of a lane 6 clocks after rgb.
+    // Replicated once_* flags keep fanout from ~58 down to <=15 per copy.
+    wire once_tx = PICTURE_DELAY & 1 ? odd_out : even_out;
+    wire once_l0 = PICTURE_DELAY & 1 ? odd_l0  : even_l0;
+    wire once_l1 = PICTURE_DELAY & 1 ? odd_l1  : even_l1;
+    wire once_l2 = PICTURE_DELAY & 1 ? odd_l2  : even_l2;
+    wire [9:0] out0, out1, out2;
+    tmds_lane #(0) lane0 (clk, once_l0, now[14:12], now[3:0],  rgb[7:0],   out0);
+    tmds_lane #(1) lane1 (clk, once_l1, now[14:12], now[7:4],  rgb[15:8],  out1);
+    tmds_lane #(2) lane2 (clk, once_l2, now[14:12], now[11:8], rgb[23:16], out2);
+
+    // ------------------------------------------------------------ each bit once, or twice in two halves
+    function [9:0] twice(input [4:0] b);
+        twice = {b[4], b[4], b[3], b[3], b[2], b[2], b[1], b[1], b[0], b[0]};
+    endfunction
+    wire late = once_tx;                // the second clock of a word that lasts two
+    always @(posedge clk) begin
+        tmds0      <= !half_out ? out0 : late ? twice(out0[9:5]) : twice(out0[4:0]);
+        tmds1      <= !half_out ? out1 : late ? twice(out1[9:5]) : twice(out1[4:0]);
+        tmds2      <= !half_out ? out2 : late ? twice(out2[9:5]) : twice(out2[4:0]);
+        tmds_clock <= !half_out ? 10'b0000011111 : late ? 10'b0000000000 : 10'b1111111111;
+    end
 endmodule
 
-// One of the three pairs: 8 bits of picture or 4 bits of blanking to 10 bits, in 5 clocks.
+// One of the three pairs: 8 bits of picture or 4 bits of blanking to 10 bits, in 6 clocks.
 module tmds_lane #(parameter LANE = 0) (
     input  wire       clk,
+    input  wire       once,             // 1 in one clock of each word at step 6
     input  wire [2:0] kind,
     input  wire [3:0] word,
     input  wire [7:0] color,
     output reg  [9:0] out
 );
-    // 1: how many ones
+    // 1: how many ones (syn_preserve stops Gowin retiming from folding stage 1+2 back together)
     reg [7:0] c1;
-    reg [2:0] low1, high1;
-    reg [2:0] kind1 /* synthesis syn_srlstyle = "registers" */;
-    reg [3:0] word1 /* synthesis syn_srlstyle = "registers" */;
+    reg [2:0] low1  /* synthesis syn_preserve = 1 */;
+    reg [2:0] high1 /* synthesis syn_preserve = 1 */;
+    reg [2:0] kind1 /* synthesis syn_srlstyle = "registers", syn_preserve = 1 */;
+    reg [3:0] word1 /* synthesis syn_srlstyle = "registers", syn_preserve = 1 */;
     always @(posedge clk) begin
         c1    <= color;
         low1  <= color[0] + color[1] + color[2] + color[3];
@@ -248,72 +533,126 @@ module tmds_lane #(parameter LANE = 0) (
     end
     // 2: xor or xnor
     reg [7:0] c2;
-    reg [2:0] kind2 /* synthesis syn_srlstyle = "registers" */;
-    reg [3:0] word2 /* synthesis syn_srlstyle = "registers" */;
+    reg [2:0] kind2 /* synthesis syn_srlstyle = "registers", syn_preserve = 1 */;
+    reg [3:0] word2 /* synthesis syn_srlstyle = "registers", syn_preserve = 1 */;
     reg       xnor2;
     wire [3:0] ones1 = low1 + high1;
     always @(posedge clk) begin
         xnor2 <= ones1 > 4 || (ones1 == 4 && !c1[0]);
         c2 <= c1; kind2 <= kind1; word2 <= word1;
     end
-    // 3: fewest changes. Bit n is the parity of bits 0..n, inverted on odd n for xnor.
+    // 3: fewest changes. Precompute TERC4 and control codes from word2 so stage 4 is just a 4:1 mux.
     reg [8:0] m3;
-    reg [2:0] kind3 /* synthesis syn_srlstyle = "registers" */;
-    reg [3:0] word3 /* synthesis syn_srlstyle = "registers" */;
+    reg [2:0] kind3 /* synthesis syn_srlstyle = "registers", syn_preserve = 1 */;
+    reg [9:0] terc3 /* synthesis syn_srlstyle = "registers", syn_preserve = 1 */;
+    reg [9:0] control3 /* synthesis syn_srlstyle = "registers", syn_preserve = 1 */;
+    reg [9:0] terc_comb, control_comb;
+    always @* begin
+        case (word2)
+            4'h0: terc_comb = 10'b1010011100; 4'h1: terc_comb = 10'b1001100011;
+            4'h2: terc_comb = 10'b1011100100; 4'h3: terc_comb = 10'b1011100010;
+            4'h4: terc_comb = 10'b0101110001; 4'h5: terc_comb = 10'b0100011110;
+            4'h6: terc_comb = 10'b0110001110; 4'h7: terc_comb = 10'b0100111100;
+            4'h8: terc_comb = 10'b1011001100; 4'h9: terc_comb = 10'b0100111001;
+            4'ha: terc_comb = 10'b0110011100; 4'hb: terc_comb = 10'b1011000110;
+            4'hc: terc_comb = 10'b1010001110; 4'hd: terc_comb = 10'b1001110001;
+            4'he: terc_comb = 10'b0101100011; default: terc_comb = 10'b1011000011;
+        endcase
+        case (word2[1:0])
+            2'b00: control_comb = 10'b1101010100; 2'b01: control_comb = 10'b0010101011;
+            2'b10: control_comb = 10'b0101010100; default: control_comb = 10'b1010101011;
+        endcase
+    end
     always @(posedge clk) begin
         m3 <= {!xnor2, ^c2[7:0] ^ xnor2, ^c2[6:0], ^c2[5:0] ^ xnor2, ^c2[4:0],
                ^c2[3:0] ^ xnor2, ^c2[2:0], ^c2[1:0] ^ xnor2, c2[0]};
-        kind3 <= kind2; word3 <= word2;
+        kind3    <= kind2;
+        terc3    <= terc_comb;
+        control3 <= control_comb;
     end
-    // 4: ones minus zeros, halved: -4 to 4. Blanking words become their 10 bits.
+    // 3b: register popcount halves (low3/high3) to break the 7-level m3->d4 path.
+    reg [8:0] m3b;
+    reg [2:0] low3b  /* synthesis syn_preserve = 1 */;
+    reg [2:0] high3b /* synthesis syn_preserve = 1 */;
+    reg [2:0] kind3b /* synthesis syn_srlstyle = "registers", syn_preserve = 1 */;
+    reg [9:0] terc3b /* synthesis syn_srlstyle = "registers", syn_preserve = 1 */;
+    reg [9:0] control3b /* synthesis syn_srlstyle = "registers", syn_preserve = 1 */;
+    always @(posedge clk) begin
+        m3b       <= m3;
+        low3b     <= m3[0] + m3[1] + m3[2] + m3[3];
+        high3b    <= m3[4] + m3[5] + m3[6] + m3[7];
+        kind3b    <= kind3;
+        terc3b    <= terc3;
+        control3b <= control3;
+    end
+    // 4: ones minus zeros, halved: -4 to 4. Select blanking symbol with a shallow local mux.
     reg [8:0]        m4;
     reg signed [3:0] d4;
-    reg              zero4, picture4;
+    reg              zero4;
+    reg              picture4 /* synthesis syn_preserve = 1 */;
     reg [9:0]        other4;
-    wire [2:0] low3  = m3[0] + m3[1] + m3[2] + m3[3];
-    wire [2:0] high3 = m3[4] + m3[5] + m3[6] + m3[7];
-    wire [3:0] ones3 = low3 + high3;
-    reg  [9:0] terc, control;
-    always @* begin
-        case (word3)
-            4'h0: terc = 10'b1010011100; 4'h1: terc = 10'b1001100011;
-            4'h2: terc = 10'b1011100100; 4'h3: terc = 10'b1011100010;
-            4'h4: terc = 10'b0101110001; 4'h5: terc = 10'b0100011110;
-            4'h6: terc = 10'b0110001110; 4'h7: terc = 10'b0100111100;
-            4'h8: terc = 10'b1011001100; 4'h9: terc = 10'b0100111001;
-            4'ha: terc = 10'b0110011100; 4'hb: terc = 10'b1011000110;
-            4'hc: terc = 10'b1010001110; 4'hd: terc = 10'b1001110001;
-            4'he: terc = 10'b0101100011; default: terc = 10'b1011000011;
-        endcase
-        case (word3[1:0])
-            2'b00: control = 10'b1101010100; 2'b01: control = 10'b0010101011;
-            2'b10: control = 10'b0101010100; default: control = 10'b1010101011;
-        endcase
-    end
+    wire [3:0] ones3 = {1'b0, low3b} + {1'b0, high3b};
     always @(posedge clk) begin
-        m4       <= m3;
+        m4       <= m3b;
         d4       <= ones3 - 4'd4;
         zero4    <= ones3 == 4'd4;
-        picture4 <= kind3 == 3'd1;
-        case (kind3)
-            3'd2:    other4 <= terc;
-            3'd3:    other4 <= LANE == 0 ? terc : 10'b0100110011;
+        picture4 <= kind3b == 3'd1;
+        case (kind3b)
+            3'd2:    other4 <= terc3b;
+            3'd3:    other4 <= LANE == 0 ? terc3b : 10'b0100110011;
             3'd4:    other4 <= LANE == 1 ? 10'b0100110011 : 10'b1011001100;
-            default: other4 <= control;
+            default: other4 <= control3b;
         endcase
     end
-    // 5: keep as many ones as zeros on the wire. `balance` is the running excess, halved.
-    reg signed [3:0] balance;
-    wire balanced = balance == 0 || zero4;
-    wire flip     = balanced ? !m4[8] : balance[3] == d4[3];
-    wire signed [3:0] step = balanced ? 4'sd0 : flip ? {3'b000, m4[8]} : -{3'b000, !m4[8]};
+    // 5: precompute flip and balance delta for all three disparity cases (zero/balanced, >0, <0)
+    //    plus negated deltas so stage 6 checks bal_zero without waiting for the 4-bit add carry.
+    reg [8:0]        m5;
+    reg signed [3:0] delta_pos5, delta_neg5, delta_bal5;
+    reg signed [3:0] neg_dpos5, neg_dneg5;
+    reg              dbal_zero5;
+    reg              flip_pos5, flip_neg5, flip_bal5;
+    reg              zero5;
+    reg              picture5 /* synthesis syn_preserve = 1 */;
+    reg [9:0]        other5;
+    wire signed [3:0] d_plain  = d4 - {3'b000, !m4[8]};
+    wire signed [3:0] d_flip   = {3'b000, m4[8]} - d4;
+    wire signed [3:0] d_equal  = m4[8] ? d4 : -d4;
+    wire signed [3:0] dpos5_c  = !d4[3] ? d_flip : d_plain;
+    wire signed [3:0] dneg5_c  =  d4[3] ? d_flip : d_plain;
     always @(posedge clk) begin
-        if (!picture4) begin
-            out     <= other4;
-            balance <= 0;
+        m5         <= m4;
+        flip_pos5  <= !d4[3];
+        flip_neg5  <= d4[3];
+        flip_bal5  <= !m4[8];
+        delta_pos5 <= dpos5_c;
+        delta_neg5 <= dneg5_c;
+        neg_dpos5  <= -dpos5_c;
+        neg_dneg5  <= -dneg5_c;
+        delta_bal5 <= d_equal;
+        dbal_zero5 <= d_equal == 4'sd0;
+        zero5      <= zero4;
+        picture5   <= picture4;
+        other5     <= other4;
+    end
+    // 6: keep as many ones as zeros on the wire. `balance` is the running excess, halved.
+    //    Compute candidate sums and next bal_zero in parallel to break the critical loop.
+    reg signed [3:0] balance = 4'sd0;
+    reg              bal_zero = 1'b1;
+    wire signed [3:0] sum_pos = balance + delta_pos5;
+    wire signed [3:0] sum_neg = balance + delta_neg5;
+    wire              flip_s  = (bal_zero || zero5) ? flip_bal5 : balance[3] ? flip_neg5 : flip_pos5;
+    wire signed [3:0] next_b  = zero5 ? balance : bal_zero ? delta_bal5 : balance[3] ? sum_neg : sum_pos;
+    wire              next_b_zero = zero5 ? bal_zero : bal_zero ? dbal_zero5
+                                  : balance[3] ? (balance == neg_dneg5) : (balance == neg_dpos5);
+    always @(posedge clk) if (once) begin
+        if (!picture5) begin
+            out      <= other5;
+            balance  <= 4'sd0;
+            bal_zero <= 1'b1;
         end else begin
-            out     <= {flip, m4[8], flip ? ~m4[7:0] : m4[7:0]};
-            balance <= (flip ? balance - d4 : balance + d4) + step;
+            out      <= {flip_s, m5[8], flip_s ? ~m5[7:0] : m5[7:0]};
+            balance  <= next_b;
+            bal_zero <= next_b_zero;
         end
     end
 endmodule

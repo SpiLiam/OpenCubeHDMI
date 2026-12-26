@@ -11,10 +11,21 @@
 module bench;
     reg clk = 0, reset = 1;
     always #3.368 clk = !clk;
-    wire [11:0] x; wire [10:0] y; wire [23:0] rgb; wire strobe; wire [15:0] l, r;
+    wire [11:0] x, x_ext; wire [10:0] y, y_ext; wire [23:0] rgb; wire strobe; wire [15:0] l, r;
     wire [9:0] t0, t1, t2;
     pattern pattern (clk, reset, x, y, rgb, strobe, l, r);
-    hdmi_tx tx (clk, reset, 12'd2200, 11'd1125, 5'd0, 1'b0, 1'b0, 1'b1, x, y, rgb, 20'd148750, strobe, l, r, t0, t1, t2);
+    wire        half;
+    wire [11:0] h_active, h_total, h_sync, h_sync_end;
+    wire [10:0] v_active, v_total, v_sync, v_sync_end;
+    wire [4:0]  lines;
+    wire [1:0]  stretch;
+    wire [7:0]  shape, code;
+    formats formats (clk, 2'd1, 2'd0, 1'b0, half, h_active, h_total, h_sync, h_sync_end, v_active, v_total, v_sync, v_sync_end,
+                     lines, stretch, shape, code);
+    wire        even, odd;
+    wire [9:0]  t3;
+    hdmi_tx tx (clk, reset, half, h_active, h_total, h_sync, h_sync_end, v_active, v_total, v_sync, v_sync_end,
+                5'd0, stretch, shape, code, 1'b0, 1'b1, 1'b0, x, y, x_ext, y_ext, even, odd, rgb, 20'd148750, strobe, l, r, t0, t1, t2, t3);
     integer f, s, n;
     initial begin
         f = $fopen("wire.txt"); s = $fopen("sound.txt");

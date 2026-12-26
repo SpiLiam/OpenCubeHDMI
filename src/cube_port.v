@@ -24,9 +24,10 @@ module cube_port (
     output reg         pal,             // these four are set 18 lines before: 576 or 288 rows, not 480 or 240
     output reg         fast,            // 576 or 480 rows at once
     output reg         interlaced,
-    output reg         lower            // the field whose rows lie half a row lower
+    output reg         lower,           // the field whose rows lie half a row lower
+    output reg         mode_tog         // toggles atomically whenever mode flags update
 );
-    initial started = 0;
+    initial begin started = 0; mode_tog = 0; end
 
     reg [7:0] d0;
     reg       s0, s1;
@@ -87,6 +88,7 @@ module cube_port (
                     interlaced   <= weave;
                     middle_field <= middle_now;
                     lower        <= weave && middle_now != long_line;
+                    mode_tog     <= !mode_tog;
                 end else if (line != 10'd1023)
                     line <= line + 10'd1;
             end
@@ -112,7 +114,7 @@ module cube_port (
                 column <= column + 10'd1;
                 if (column == 10'd719) in_row <= 1'b0;
             end
-            write        <= row_counts && !hs_rise && (in_row || (begins && point_blue));
+            write        <= good && row_counts && !hs_rise && (in_row || (begins && point_blue));
             write_column <= in_row ? column : 10'd0;
             write_row    <= row[4:0];
             write_point  <= blank ? 16'h1080 : {point_y, point_c};

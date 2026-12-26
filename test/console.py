@@ -2,20 +2,24 @@
 # SPDX-License-Identifier: CERN-OHL-S-2.0
 # Source: https://github.com/SpiLiam/OpenCubeHDMI
 """Plays the console: writes one picture, or two fields, as the bytes of the digital port, and what the screen should then
-show. console.py MODE [smooth]
+show. console.py MODE [smooth] [720p|1080p|1440p]
 
 The expected picture is worked out from the definition (areas, means, BT.601), not from the way the chip does it.
 """
 import sys
 import numpy as np
-from modes import MODES
+from modes import MODES, RESOLUTIONS
+
 mode = MODES[sys.argv[1]]
-smooth = "smooth" in sys.argv
+smooth = "smooth" in sys.argv[2:]
+res_name = next((a for a in sys.argv[2:] if a in RESOLUTIONS), "1080p")
+res = RESOLUTIONS[res_name]
 W, H = 720, mode.rows
+TW, TH = res.target_w, res.target_h
+
 rng = np.random.default_rng(1)
 y = np.zeros((H, W)); cb = np.full((H, W // 2), 128.0); cr = cb.copy()
 X, Y = np.meshgrid(np.arange(W), np.arange(H))
-# bars at the top, noise in the middle (nothing can be shifted there unseen), then a ramp and one-point lines
 bars = [(235, 128, 128), (210, 16, 146), (170, 166, 16), (145, 54, 34), (106, 202, 222), (81, 90, 240), (41, 240, 110), (16, 128, 128)]
 one, two, three = H // 4, H * 5 // 8, H * 19 // 24
 for i, (a, b, c) in enumerate(bars):
@@ -26,12 +30,15 @@ y[two:three] = 16 + X[two:three] * 219 // 719
 y[three:] = np.where((X[three:] + Y[three:]) % 7 == 0, 235, 40)
 y[0] = y[-1] = 235; y[:, 0] = y[:, -1] = 235
 blanked = np.zeros((H, W), dtype=bool)
-blanked[two - 40:two - 20, 100:180] = True        # games blank parts of the picture: black
+blanked[two - 40:two - 20, 100:180] = True
 y[blanked] = 16
 cb[blanked[:, ::2]] = 128; cr[blanked[:, ::2]] = 128
 
+
 def byte_pair(row, column):
     return int(y[row, column]), int((cr if column & 1 else cb)[row, column // 2])
+
+
 lines = []
 for line in range(mode.halves // 2):
     field = sum(line >= first - 5 for first in mode.first_lines) - 1
@@ -50,39 +57,78 @@ for line in range(mode.halves // 2):
             bright = 0
             color = (0x80 | (0 if point < 62 else 0x10) | (0 if synced else 0x20) | (0x40 if even else 0)
                      | (mode.points == 864) << 1 | (mode.bytes == 2))
-        if mode.bytes == 2: lines += [select | bright, select | color]
-        else:                           # the bytes that mean nothing are noise
+        if mode.bytes == 2:
+            lines += [select | bright, select | color]
+        else:
             a, b = (select | int(v) for v in rng.integers(0, 256, 2))
             lines += [select | bright, a, select | color, b]
 assert len(lines) == mode.size
 open("port.hex", "w", newline="\n").write("\n".join("%03x" % v for v in lines) + "\n")
 
-def sharp(plane):                       # each of the 1080 lines is the mean of the rows it covers
-    out = np.zeros((1080, plane.shape[1]))
-    for o in range(1080):
-        top, bottom = o * H / 1080, (o + 1) * H / 1080
+
+def sharp_v(plane):
+    out = np.zeros((TH, plane.shape[1]))
+    for o in range(TH):
+        top, bottom = o * H / TH, (o + 1) * H / TH
         for row in range(int(top), min(int(np.ceil(bottom - 1e-9)), H)):
-            out[o] += plane[row] * (min(bottom, row + 1) - max(top, row)) * 1080 / H
+            out[o] += plane[row] * (min(bottom, row + 1) - max(top, row)) * TH / H
     return out
-def between(plane, first, step):        # each line is a mix of the rows above and below it, in 16ths; rows first, first + step...
-    rows = plane[first::step]; out = np.zeros((1080, plane.shape[1]))
-    for o in range(1080):
-        place = ((o + 0.5) * H / 1080 - 0.5 - first) / step
+
+
+def between_v(plane, first, step):
+    rows = plane[first::step]; out = np.zeros((TH, plane.shape[1]))
+    for o in range(TH):
+        place = ((o + 0.5) * H / TH - 0.5 - first) / step
         above = int(np.floor(place)); share = np.floor((place - above) * 16 + 0.5) / 16
         out[o] = rows[max(above, 0)] * (1 - share) + rows[min(above + 1, len(rows) - 1)] * share
     return out
-def full_color(plane):                  # a color for each column: its own, or the mean of both neighbours
+
+
+def widen_h(plane, use_smooth):
+    # Matches enlarge.v horizontal resampling: 720 columns -> target_w (960, 1440, or 1920)
+    if TW == 1440 and not use_smooth:
+        return np.repeat(plane, 2, axis=1)
+    out = np.zeros((plane.shape[0], TW))
+    ratio = W / TW
+    for o in range(TW):
+        if use_smooth:
+            place = (o + 0.5) * ratio - 0.5
+            left = int(np.floor(place))
+            share = np.floor((place - left) * 16 + 0.5) / 16
+        else:
+            top, bottom = o * ratio, (o + 1) * ratio
+            left = int(np.floor(top))
+            if int(np.floor(bottom - 1e-9)) == left:
+                share = 0.0
+            else:
+                share = (bottom - (left + 1)) / ratio
+                share = np.floor(share * 16 + 0.5) / 16
+        l_idx = max(0, min(W - 1, left))
+        r_idx = max(0, min(W - 1, left + 1))
+        out[:, o] = plane[:, l_idx] * (1 - share) + plane[:, r_idx] * share
+    return out
+
+
+def full_color(plane):
     after = np.concatenate([plane[:, 1:], plane[:, -1:]], axis=1)
     out = np.zeros((plane.shape[0], W)); out[:, ::2] = plane; out[:, 1::2] = (plane + after) / 2
     return out
+
+
 def screen(taller):
     yy, bb, rr = taller(y), full_color(taller(cb)), full_color(taller(cr))
+    yy = widen_h(yy, smooth)
+    bb = widen_h(bb, smooth)
+    rr = widen_h(rr, smooth)
     yy, bb, rr = (yy - 16) * 255 / 219, (bb - 128) * 255 / 224, (rr - 128) * 255 / 224
     rgb = np.stack([yy + 1.402 * rr, yy - 0.714136 * rr - 0.344136 * bb, yy + 1.772 * bb], axis=-1)
-    expected = np.zeros((1080, 1920, 3), dtype=np.float32)
-    expected[:, 240:1680] = np.repeat(np.clip(rgb, 0, 255), 2, axis=1)
+    expected = np.zeros((res.h, res.w, 3), dtype=np.float32)
+    expected[:, res.x_off:res.x_off + TW] = np.clip(rgb, 0, 255)
     return expected
-# two pictures in a row: the same one, or both fields
-if mode.fields == 2: shown = [screen(lambda p: between(p, 0, 2)), screen(lambda p: between(p, 1, 2))]
-else: shown = [screen((lambda p: between(p, 0, 1)) if smooth else sharp)]
+
+
+if mode.fields == 2:
+    shown = [screen(lambda p: between_v(p, 0, 2)), screen(lambda p: between_v(p, 1, 2))]
+else:
+    shown = [screen((lambda p: between_v(p, 0, 1)) if smooth else sharp_v)]
 np.save("expected.npy", np.stack(shown))

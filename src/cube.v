@@ -1,100 +1,246 @@
 // SPDX-FileCopyrightText: 2026 SpiLiam
 // SPDX-License-Identifier: CERN-OHL-S-2.0
 // Source: https://github.com/SpiLiam/OpenCubeHDMI
-// From the wires of the console to the three HDMI words. The two clocks must come from the same source, clk being
-// 250/91 of clk54. The lengths below make each of our pictures last as long as one of the console's:
-//   480p, 480i        2200 x 1125          exactly, and the standard for 60 Hz
-//   576p, 576i        2635 x 1126 + 22.97  the standard for 50 Hz is 2640 x 1125
-//   240p              2216 x 1119 + 10.29
-//   288p              2652 x 1117 + 1.71
-// The remainder goes one clock at a time into lines of the blanking, and is corrected when 3 clocks are missing.
-module cube (
+// From the wires of the console to the three HDMI words and clock word.
+// Supports 1280x720 (half=1, 148.35 MHz), 1920x1080 (148.35 MHz), and 1920x1440 (178.02 MHz),
+// with atomic toggle CDC, 16:9 widescreen, CRISP, 5-dir ELA, bloom-preserving CRT scanlines,
+// Full/TV-Limited RGB, built-in BARS/GRID patterns, and translucent GameCube-styled telemetry OSD.
+module cube #(
+    parameter SECOND = 54_000_000
+) (
     input  wire       clk54,
     input  wire [7:0] data,
     input  wire       csel,
     input  wire       bit_clock, side, bit_in,
+    input  wire       pad_wire,
+    input  wire [1:0] board,            // 1 when pressed: next, change
+    input  wire [1:0] first_resolution, // 0: 720p, 1: 1080p, 2: 1440p
+    input  wire [1:0] first_edge,       // 0: SHARP, 1: SMOOTH, 2: CRISP
+    input  wire       first_wide,
+    input  wire [1:0] first_scan,
+    input  wire       first_deint,
+    input  wire       first_tv_range,
+    input  wire [1:0] first_test_pat,
+    input  wire       menu_reset,
     input  wire       clk,
     input  wire       reset,
     input  wire       sound_on,
-    input  wire       smooth,
-    output wire [9:0] tmds0, tmds1, tmds2,
+    output wire       fast_clk,         // 1 when 1920x1440 needs 178.02 MHz
+    output wire [9:0] tmds0, tmds1, tmds2, tmds_clock,
     output reg        shown
 );
-    wire        write, started, pal, fast, interlaced, lower;
+    // ------------------------------------------------------------ settings & menu (clk54)
+    wire [1:0] resolution54, edge54, scan54, pat54, menu_offered;
+    wire [2:0] menu_line;
+    wire       wide54, deint54, tv54, menu_open, menu_asking, pad_seen54, cfg_tog54;
+    wire [3:0] menu_seconds;
+    menu #(.SECOND(SECOND)) menu (
+        clk54, menu_reset,
+        first_resolution, first_edge, first_wide, first_scan, first_deint, first_tv_range, first_test_pat,
+        pad_wire, board,
+        resolution54, wide54, edge54, scan54, deint54, tv54, pat54,
+        menu_open, menu_asking, menu_line, menu_offered, menu_seconds,
+        pad_seen54, cfg_tog54
+    );
+    assign fast_clk = resolution54 == 2'd2;
+
+    // ------------------------------------------------------------ console input (clk54)
+    wire        write, started, pal, fast, interlaced, lower, mode_tog54;
     wire [4:0]  write_row;
     wire [9:0]  write_column;
     wire [15:0] write_point;
     cube_port port (clk54, data, csel, write, write_row, write_column, write_point, started,
-                    pal, fast, interlaced, lower);
+                    pal, fast, interlaced, lower, mode_tog54);
 
-    wire [11:0] x;
-    wire [10:0] y;
-    wire [23:0] rgb;
-    reg  [1:0]  kind;                   // 50 Hz; every row at once in half the lines (240p, 288p)
-    reg  [11:0] h_total;
-    reg  [10:0] v_total;
-    reg  [4:0]  remainder, extra;
-    always @(posedge clk) case (kind)
-        2'b00: begin h_total <= 12'd2200; v_total <= 11'd1125; remainder <= 5'd0;  end
-        2'b01: begin h_total <= 12'd2216; v_total <= 11'd1119; remainder <= 5'd10; end
-        2'b10: begin h_total <= 12'd2635; v_total <= 11'd1126; remainder <= 5'd23; end
-        2'b11: begin h_total <= 12'd2652; v_total <= 11'd1117; remainder <= 5'd2;  end
-    endcase
-    enlarge #(.PICTURE_DELAY(4)) enlarge (clk54, write, write_row, write_column, write_point,
-                                          clk, shown, smooth, pal, fast, interlaced, lower, v_total, x, y, rgb);
-
-    // Our line 0 starts one line after the first two rows are in. Once set, both pictures keep in step: moving again
-    // means that the console changed something. The lower field comes half a line later: it does not count. A new mode
-    // starts with the restart, two clocks after its lengths are set.
-    reg        [2:0]  arrive;
-    reg        [1:0]  lower_in, kind_in0, kind_in;
-    reg               arrived, near, restart, seen;
-    reg        [1:0]  moving;
-    reg signed [12:0] ahead;            // how far we are past the start of the last line
-    reg signed [12:0] past, early, error;
-    reg        [11:0] h_near;
-    reg        [10:0] v_last, v_before;
-    reg               on_last, beside;
-    reg signed [3:0]  correction;
+    // ------------------------------------------------------------ atomic toggle CDC (clk54 -> clk)
+    reg [2:0] cfg_sync, mode_sync;
+    reg [1:0] res_in, res_prev, edge_c, scan_c, pat_c, menu_offered_c;
+    reg [2:0] menu_line_c;
+    reg       wide_c, deint_c, tv_c, menu_open_c, menu_asking_c, pad_seen_c;
+    reg [3:0] menu_seconds_c;
+    reg       pal_c, fast_c, interlaced_c, lower_c;
+    reg [3:0] res_chg_d;
+    reg       res_restart;
+    reg [1:0] kind;
     always @(posedge clk) begin
-        arrive   <= {arrive[1:0], started};
-        arrived  <= arrive[2] != arrive[1];
-        lower_in <= {lower_in[0], lower};
-        kind_in0 <= {pal, !fast && !interlaced};
-        kind_in  <= kind_in0;
-        h_near   <= h_total - 12'd7;
-        v_last   <= v_total - 11'd1;
-        v_before <= v_total - 11'd2;
-        on_last  <= y == v_last;
-        beside   <= y == v_last || y == v_before;
-        past     <= $signed({1'b0, x}) + 13'sd7;
-        early    <= $signed({1'b0, x}) - $signed({1'b0, h_near});
-        ahead    <= on_last ? past : early;
-        near     <= beside && (&ahead[12:5] || ~|ahead[12:5]);      // within 32 clocks
-        error    <= ahead;
-        moving   <= {moving[0], arrived && !lower_in[1] && (!near || kind != kind_in)};
-        restart  <= moving[1];
-        extra    <= remainder + {correction[3], correction};
+        cfg_sync  <= {cfg_sync[1:0], cfg_tog54};
+        mode_sync <= {mode_sync[1:0], mode_tog54};
         if (reset) begin
-            seen <= 1'b0; shown <= 1'b0; correction <= 4'sd0; kind <= 2'b00;
-        end else if (arrived) begin
-            seen       <= !lower_in[1] || (shown && kind == kind_in);   // a lower field alone does not set the pace
-            correction <= 4'sd0;
-            if (!lower_in[1]) begin
-                kind       <= kind_in;
-                correction <= !near || kind != kind_in || remainder == 5'd0 ? 4'sd0
-                            : error > 13'sd2 ? 4'sd2 : error < -13'sd2 ? -4'sd2 : 4'sd0;
+            res_in         <= resolution54;
+            res_prev       <= resolution54;
+            wide_c         <= wide54;
+            edge_c         <= edge54;
+            scan_c         <= scan54;
+            deint_c        <= deint54;
+            tv_c           <= tv54;
+            pat_c          <= pat54;
+            menu_open_c    <= menu_open;
+            menu_asking_c  <= menu_asking;
+            menu_line_c    <= menu_line;
+            menu_offered_c <= menu_offered;
+            menu_seconds_c <= menu_seconds;
+            pad_seen_c     <= pad_seen54;
+            pal_c          <= pal;
+            fast_c         <= fast;
+            interlaced_c   <= interlaced;
+            lower_c        <= lower;
+            res_chg_d      <= 4'd0;
+            res_restart    <= 1'b0;
+        end else begin
+            res_prev    <= res_in;
+            // Delay res_restart 4 clocks so formats/hdmi_tx settle h_end/v_last first.
+            res_chg_d   <= {res_chg_d[2:0], res_in != res_prev};
+            res_restart <= res_chg_d[3];
+            if (cfg_sync[2] != cfg_sync[1]) begin
+                res_in         <= resolution54;
+                wide_c         <= wide54;
+                edge_c         <= edge54;
+                scan_c         <= scan54;
+                deint_c        <= deint54;
+                tv_c           <= tv54;
+                pat_c          <= pat54;
+                menu_open_c    <= menu_open;
+                menu_asking_c  <= menu_asking;
+                menu_line_c    <= menu_line;
+                menu_offered_c <= menu_offered;
+                menu_seconds_c <= menu_seconds;
+                pad_seen_c     <= pad_seen54;
             end
-        end else if (y == 11'd1100 && x == 12'd0) begin
-            shown <= seen;
-            seen  <= 1'b0;
+            if (mode_sync[2] != mode_sync[1]) begin
+                pal_c        <= pal;
+                fast_c       <= fast;
+                interlaced_c <= interlaced;
+                lower_c      <= lower;
+            end
         end
     end
 
+    wire        half;
+    wire [11:0] h_active, h_total, h_sync, h_sync_end;
+    wire [10:0] v_active, v_total, v_sync, v_sync_end;
+    wire [4:0]  lines;
+    wire [1:0]  stretch;
+    wire [7:0]  shape, code;
+    formats formats (
+        clk, res_in, kind, wide_c, half,
+        h_active, h_total, h_sync, h_sync_end,
+        v_active, v_total, v_sync, v_sync_end,
+        lines, stretch, shape, code
+    );
+
+    // ------------------------------------------------------------ enlarge & translucent GameCube OSD (clk)
+    localparam PIC_DELAY = 37;
+    wire [11:0] x, x_ext;
+    wire [10:0] y, y_ext;
+    wire        even, odd;
+    wire [23:0] pic_rgb;
+    wire        menu_framed, menu_ink, aud_active;
+    wire [1:0]  menu_kind;
+    reg         settle_pulse;
+    enlarge #(.PICTURE_DELAY(PIC_DELAY)) enlarge (
+        clk54, write, write_row, write_column, write_point,
+        clk, shown, wide_c, edge_c, scan_c, deint_c, tv_c, pat_c,
+        pal_c, fast_c, interlaced_c, lower_c,
+        res_in, h_active, v_total, settle_pulse, x_ext, y_ext, even, odd, pic_rgb
+    );
+    menu_view #(.DELAY(PIC_DELAY)) menu_view (
+        clk, half, h_active, v_active, x_ext, y_ext,
+        menu_open_c, menu_asking_c, menu_line_c, menu_offered_c,
+        wide_c, edge_c, scan_c, deint_c, tv_c, pat_c, menu_seconds_c,
+        pal_c, fast_c, interlaced_c, shown, pad_seen_c, aud_active,
+        menu_framed, menu_ink, menu_kind
+    );
+    // Translucent GameCube-styled OSD blending: (pic_rgb >> 2) + tint (0 DSP, 0 overflow!)
+    wire [7:0] pr = {2'b00, pic_rgb[23:18]};
+    wire [7:0] pg = {2'b00, pic_rgb[15:10]};
+    wire [7:0] pb = {2'b00, pic_rgb[7:2]};
+    reg [23:0] rgb_out;
+    always @(posedge clk) begin
+        if (!menu_framed)
+            rgb_out <= pic_rgb;
+        else case (menu_kind)
+            2'd3:    rgb_out <= 24'h8878D8;                                                  // crisp outer border
+            2'd1:    rgb_out <= menu_ink ? 24'hFFFFFF : {pr + 8'h34, pg + 8'h20, pb + 8'h70}; // purple header
+            2'd2:    rgb_out <= menu_ink ? 24'h101028 : {pr + 8'h88, pg + 8'h78, pb + 8'hC0}; // bright lavender selection
+            default: rgb_out <= menu_ink ? 24'hF4F4FF : {pr + 8'h10, pg + 8'h14, pb + 8'h28}; // translucent dark body
+        endcase
+    end
+
+    // ------------------------------------------------------------ lock output frame to console
+    reg [11:0] x_sync;
+    reg [10:0] y_sync;
+    reg        even_sync;
+    reg        [2:0]  arrive;
+    reg        [1:0]  lower_in, kind_in0, kind_in;
+    reg               arrived, near, restart, seen, shown_once;
+    reg        [4:0]  moving;
+    reg signed [12:0] ahead, past, early, error;
+    reg        [11:0] h_near;
+    reg        [10:0] v_last, v_before, v_settle;
+    reg               on_last, beside, settle_y, settle_x, settle_match, kind_same;
+    reg signed [3:0]  correction;
+    reg        [4:0]  lines_c, extra;
+    wire       [4:0]  corr_step = stretch >= 2'd2 ? 5'd1 : 5'd2;
+    always @(posedge clk) begin
+        x_sync       <= x_ext;
+        y_sync       <= y_ext;
+        even_sync    <= even;
+        arrive       <= {arrive[1:0], started};
+        arrived      <= arrive[2] != arrive[1];
+        lower_in     <= {lower_in[0], lower_c};
+        kind_in0     <= {pal_c, !fast_c && !interlaced_c};
+        kind_in      <= kind_in0;
+        kind_same    <= kind == kind_in;
+        h_near       <= h_total - 12'd10;
+        v_last       <= v_total - 11'd1;
+        v_before     <= v_total - 11'd2;
+        v_settle     <= v_active + 11'd4;
+        on_last      <= y_sync == v_last;
+        beside       <= y_sync == v_last || y_sync == v_before;
+        past         <= $signed({1'b0, x_sync}) + 13'sd10;
+        early        <= $signed({1'b0, x_sync}) - $signed({1'b0, h_near});
+        ahead        <= on_last ? past : early;
+        near         <= beside && (&ahead[12:5] || ~|ahead[12:5]);
+        error        <= ahead;
+        moving       <= {moving[3:0], arrived && !lower_in[1] && (!near || !kind_same)};
+        restart      <= moving[4];
+        lines_c      <= lines;
+        extra        <= lines_c + {correction[3], correction};
+        settle_y     <= y_sync == v_settle;
+        settle_x     <= x_sync == 12'd0 && even_sync;
+        settle_match <= settle_y && settle_x;
+        settle_pulse <= 1'b0;
+        if (reset) begin
+            seen <= 1'b0; shown <= 1'b0; shown_once <= 1'b0; correction <= 4'sd0; kind <= 2'b00;
+        end else if (arrived) begin
+            seen       <= !lower_in[1] || (shown && kind_same);
+            correction <= 4'sd0;
+            if (!lower_in[1]) begin
+                kind       <= kind_in;
+                correction <= !near || !kind_same || lines == 5'd0 ? 4'sd0
+                            : error > 13'sd2 ? $signed(corr_step[3:0])
+                            : error < -13'sd2 ? -$signed(corr_step[3:0]) : 4'sd0;
+            end
+        end else if (settle_match) begin
+            settle_pulse <= 1'b1;
+            shown        <= seen;
+            if (seen) shown_once <= 1'b1;
+            seen         <= 1'b0;
+        end
+    end
+
+    // ------------------------------------------------------------ sound & HDMI output (clk)
     wire        strobe;
     wire [15:0] left, right;
     wire [19:0] cts;
-    cube_sound sound (clk, bit_clock, side, bit_in, strobe, left, right, cts);
-    hdmi_tx #(.PICTURE_DELAY(4)) tx (clk, reset, h_total, v_total, extra, kind[1], restart, sound_on,
-                                      x, y, rgb, cts, strobe, left, right, tmds0, tmds1, tmds2);
+    wire        aud_mute = shown_once && !shown;
+    cube_sound sound (clk, reset, res_in, half, aud_mute, bit_clock, side, bit_in, strobe, left, right, cts, aud_active);
+    hdmi_tx #(.PICTURE_DELAY(PIC_DELAY + 1)) tx (
+        clk, reset, half,
+        h_active, h_total, h_sync, h_sync_end,
+        v_active, v_total, v_sync, v_sync_end,
+        extra, stretch, shape, code, restart || res_restart, sound_on, tv_c,
+        x, y, x_ext, y_ext, even, odd, rgb_out, cts, strobe, left, right,
+        tmds0, tmds1, tmds2, tmds_clock
+    );
 endmodule
