@@ -1,6 +1,6 @@
 # OpenCubeHDMI
 
-Sortie HDMI 1080p à 60 images par seconde **avec le son** pour la GameCube, avec une puce Gowin GW5A-25. [English version](README.md)
+Sortie HDMI **720p, 1080p et 1920×1440** **avec le son** pour la GameCube, sur une puce Gowin GW5A-25. [English version](README.md)
 
 > **Projet qui démarre. Rien n'a encore tourné sur une vraie carte, ni avec une vraie console.**
 > Tout ce qui suit est vérifié seulement en simulation et par l'outil de Gowin. N'achetez rien et ne soudez rien sur cette seule base.
@@ -9,60 +9,88 @@ Sortie HDMI 1080p à 60 images par seconde **avec le son** pour la GameCube, ave
 
 ## Pourquoi
 
-Les mods HDMI libres habituels sortent l'image de la console telle quelle, jusqu'au 480p, et c'est la télé qui l'agrandit. Ici, le but est de l'agrandir dans la console, avec une puce assez rapide pour le 1080p.
+Les mods HDMI libres habituels sortent l'image de la console telle quelle, jusqu'au 480p, et c'est la télé qui l'agrandit. OpenCubeHDMI l'agrandit directement dans le FPGA avec moins de **1 ms de latence** (sans besoin de SDRAM pour la mise à l'échelle par tampons de lignes), en **720p, 1080p et 1920×1440 (4:3)**, avec bascule dynamique d'horloge (`3× PLLA + DCS`), traitement d'image complet, audio durci et menu à l'écran.
 
 ## Où on en est
 
 | Étape | État |
 |---|---|
-| Émetteur HDMI 1080p, 50 et 60 Hz, avec son 48 kHz | bon en simulation |
-| Essai sur une Sipeed Tang Primer 25K | en attente de la carte |
-| Lire l'image et le son du port numérique de la GameCube : 480p, 480i, 240p, et en 50 Hz 576p, 576i, 288p | bon en simulation |
-| Agrandir tous ces modes en 1080p, calés sur la console | bon en simulation |
-| Choisir les broches et brancher une vraie console | à faire |
-| 480i sans scintillement (demande une puce mémoire), carte à loger dans la console | à faire |
+| Émetteur HDMI 720p / 1080p / 1440p, 50 et 60 Hz, Auto Game Mode, son 48 kHz | bon en simulation |
+| Lecture du port numérique GameCube : 480p, 480i, 240p, et en 50 Hz 576p, 576i, 288p | bon en simulation |
+| Agrandissement calé sur la console : **4:3 et 16:9**, `SHARP` / `SMOOTH` / `CRISP`, **ELA 5 directions**, **scanlines CRT bloom**, **BT.601 9 bits Full / TV Limited**, mires `BARS` / `GRID` | bon en simulation |
+| Menu translucide 12 lignes style GameCube (8 réglages + télémétrie + retour auto 15 s), Joybus auto-calibrant (`L+R+Z` 1 s) et boutons de la carte | bon en simulation |
+| Bascule dynamique `148,352 MHz` ↔ `178,022 MHz` (`3× PLLA + DCS`) | bon avec les modèles Gowin |
+| Essai sur une Sipeed Tang Primer 25K Dock | en attente de la carte |
+| Choisir les broches finales (port vidéo, audio, manette) et brancher une vraie console | à faire |
+| Sauvegarde des réglages en Flash SPI NOR, 480i 3D sans scintillement (SDRAM optionnelle) | à faire |
 
-Une fausse console ([test/console.py](test/console.py)) envoie des images et du son dans les six modes, comme le vrai port devrait le faire, et change de mode en cours de route. Ce que reçoit l'écran est comparé à une image calculée à part : chaque point est juste, à 1,3 % d'arrondi près, et aucun échantillon de son n'est perdu.
+### Fonctionnalités & architecture
 
-Vitesse selon l'outil de Gowin, puce complète : 180 MHz (révision A) et 175 MHz (révision B), 148,4 nécessaires. Environ 6 % de la logique et 58 % de la mémoire sont utilisés.
+- **Tampons de lignes sans SDRAM (`< 1 ms` de latence) :** `12×` banques `SDPB` `1024×16` (`READ_MODE=1`) par moitié (**24 BSRAM** au total, tampon circulaire 32 rangées × 720 px).
+- **Bascule dynamique d'horloge :** `pll_cube.v` génère `148,352 MHz` (`54 × 250 / 91`) pour le 720p (`half=1`) / 1080p et `178,022 MHz` (`54 × 300 / 91`) pour le 1920×1440 via `3× PLLA + DCS`.
+- **Traitement d'image (`src/enlarge.v`) :**
+  - **Format :** `4:3` et `16:9` plein écran (bord à bord en 720p / 1080p, AVI `0x28` en 1440p).
+  - **Bords / netteté :** `SHARP`, `SMOOTH`, et **`CRISP`** (chroma Catmull-Rom 4-tap + accentuation Y sans halo type CAS).
+  - **Désentrelacement (`480i` / `576i`) :** Bob ou **ELA 5 directions fenêtré** (`0` DSP/BSRAM supplémentaire).
+  - **Couleurs :** matrice **BT.601 9 bits** (précision doublée : `mean 0,196 / 255` en 1440p 480p), mode **Full `0–255`** ou **TV Limited `16–235`** (bordures pillarbox à `16`).
+  - **Scanlines CRT :** profil cosinus surélevé calé sur les rangées console (`OFF` / `LOW` / `MED` / `HIGH`) avec **préservation du bloom** sur les blancs.
+  - **Mires intégrées :** `BARS` (8 barres SMPTE + rampe 16 niveaux monotone) et `GRID` (cadre blanc, croix centrale, grille 64 px), utilisables même sans signal console.
+- **HDMI 1.4b & audio durci (`src/hdmi_tx.v`, `src/cube_sound.v`) :**
+  - **FIFO audio 4 paires**, paquets **ACR exacts à ~1000 Hz** (`N = 6144`, `CTS ≈ 74176 / 148352 / 178022`), watchdog de pause audio, rampe *soft-mute*, `restart` différé hors Data Island.
+  - **AVI InfoFrame Auto Game Mode & Underscan** (`PB1=0x12`, `PB3=0x88/0x84`, `PB5=0x30`).
+- **Menu OSD & manette (`src/menu.v`, `src/menu_view.v`, `src/pad.v`) :**
+  - Superposition translucide 12 lignes avec 8 réglages (`SCREEN`, `ASPECT`, `EDGES`, `SCAN`, `DEINT`, `RANGE`, `TEST`, `OK`), télémétrie en direct, CDC atomique par bascule (`cfg_tog` / `mode_tog`), anti-rebond indépendant 5 ms pour `S1`/`S2`, et retour auto de sécurité après 15 s.
+  - Lecteur Joybus auto-calibrant tolérant **`±25 %`** de dérive d'horloge, filtre anti-parasites EMI 4 échantillons et watchdog de déconnexion.
 
-Fonctionnement : chaque point est doublé en largeur (720 vers 1440). En hauteur, pour 480 rangées, 4 rangées donnent 9 lignes, dont 3 seulement sont un mélange : l'image reste nette. L'horloge de l'écran est tirée des 54 MHz de la console (× 250 / 91), donc en 480p et 480i les deux images durent exactement pareil : 1080p standard à 59,94 Hz, sans image sautée, avec moins de 1 ms de retard.
+### Chiffres vérifiés
 
-Les autres modes ne durent pas un nombre entier de lignes standard. L'horloge de l'écran reste la même, mais la bordure invisible change un peu, et quelques lignes invisibles durent un point de plus, pour que les deux images ne se décalent jamais :
+**Gowin EDA V1.9.11.03 Education (`GW5A-LV25MG121NC1/I0`, contrainte `cube.sdc` à `178,027 MHz`) :**
 
-| Console | Images par seconde | Taille totale, bordure comprise | Standard |
-|---|---|---|---|
-| 576p, 576i | 50,00 | 2635 × 1126 | 2640 × 1125 |
-| 240p | 59,83 | 2216 × 1119 | 2200 × 1125 |
-| 288p | 50,08 | 2652 × 1117 | 2640 × 1125 |
+| Mesure | Rev A | Rev B |
+|---|---|---|
+| **Fréquence max `clk`** *(cible `178,027 MHz`)* | **`194,210 MHz`** (`+0,468 ns`) | **`180,566 MHz`** (`+0,079 ns`) |
+| **Violations timing (Setup / Hold / Recovery / Removal / MPW)** | **`0`** (`TNS = 0.000`, MPW `+0,568 ns`) | **`0`** (`TNS = 0.000`, MPW `+0,568 ns`) |
+| **Consommation totale** | **`293,164 mW`** | **`293,130 mW`** |
+| **BSRAM** *(blocs 18 Kb)* | **`26 / 56` (`47 %`)** (`24 SDPB + 2 pROM`) | **`26 / 56` (`47 %`)** |
+| **DSP** | **`7 / 28` (`25 %`)** | **`7 / 28` (`25 %`)** |
+| **Logique / Registres** | `5 600 / 23 040` (`25 %`) · `6 253 / 23 280` (`27 %`) · `RAM16 = 0` | `5 782 / 23 040` (`26 %`) · `5 917 / 23 280` (`26 %`) |
 
-La partie visible fait toujours 1920 × 1080. La plupart des écrans devraient accepter ces petits écarts ; seuls de vrais écrans le diront.
+**Suite de simulation Docker (`tools/test.sh`, code de sortie `0`, `0` erreur) :**
 
-Le 480i et le 576i envoient une rangée sur deux, 60 ou 50 fois par seconde. Chaque demi-image est agrandie seule, à sa vraie hauteur, sans attendre la suivante. Les détails fins scintillent encore, comme avec tout convertisseur simple ; pour l'éviter, il faut une puce mémoire.
+- **Mire HDMI & Auto Game Mode** (`bench`) : OK (`PB1=0x12`, `PB3=0x88`, `PB5=0x30`).
+- **Menu, Joybus & OSD** (`bench_menu`) : **29/29 vérifications OK** (`L+R+Z`, 8 réglages, retour auto 15 s, watchdog déconnexion, skew `±25 %`, rejet glitch EMI 2 cycles, alignement `DELAY=37`).
+- **Console → écran** (`720p`, `1080p`, `1440p` × 6 modes + `smooth` + changements de mode) : **374/374 vérifications OK**.
+- **Stress-tests Wave D** (`16:9` 720p/1080p + ACR `~1000 Hz`, `CRISP`, `ELA` 5 dir., scanlines CRT avec bloom, `TV Limited [16, 235]` y compris bordures pillarbox, `BARS`/`GRID`, pause audio `15 ms`, bascule à chaud `1080p → 720p` sans reset PLL) : **169/169 vérifications OK**.
+- **Modèles Gowin** (`prim_sim.v`) : `bench_pll`, `bench_pll_cube` (`148,37 / 178,00 / 148,37 MHz`), `bench_top` (`3000/3000`), `bench_top_cube` (`3000/3000` en 1080p et en 1440p).
 
-Doutes connus : en 576i, l'ordre des deux demi-images vient des tables de libogc2 et doit être confirmé sur une vraie console. De plus, ces horloges ont des réglages décimaux, que le rapport de vitesse de Gowin ignore. Pour la mire, le multiplicateur est 14,875. La version de secours (`whole`) multiplie par 15 : 150 MHz, 1 % trop rapide, hors de la tolérance HDMI de 0,5 %.
+L'horloge de l'écran est tirée des 54 MHz de la console (`× 250 / 91` en 720p/1080p, `× 300 / 91` en 1440p) : en 480p et 480i les deux images durent exactement pareil, sans image sautée et avec moins de 1 ms de retard. Pour les autres modes, la bordure invisible s'ajuste légèrement :
+
+| Console | Images / s | Total 720p | Total 1080p | Total 1440p |
+|---|---|---|---|---|
+| 480p, 480i | 59,94 | 1650 × 750 | 2200 × 1125 | 2000 × 1485 |
+| 240p | 59,83 | 1662 × 746 | 2216 × 1119 | 2016 × 1476 |
+| 576p, 576i | 50,00 | 1978 × 750 | 2635 × 1126 | 2372 × 1501 |
+| 288p | 50,08 | 1954 × 758 | 2652 × 1117 | 2351 × 1512 |
+
+Doutes connus : en 576i, l'ordre des deux demi-images vient des tables de libogc2 et doit être confirmé sur une vraie console. Le `1920×1440` n'est pas un format TV standard : certains écrans peuvent le refuser (le retour auto 15 s protège contre l'écran noir).
 
 ## Au-delà du 1080p
 
-Calculé, pas essayé. La fiche de la puce permet jusqu'à 2,0 Gbit/s par paire de sortie.
+La fiche de la puce permet jusqu'à 2,0 Gbit/s par paire de sortie.
 
-| Image, 60 Hz | Par paire | Avec cette puce seule |
+| Image, 60 Hz | Par paire | État |
 |---|---|---|
-| 1920×1080 | 1,49 Gbit/s | oui, le but actuel |
-| 1920×1440 (4:3) | environ 1,78 Gbit/s | possible sur le papier |
-| 2560×1440 | environ 2,42 Gbit/s | non |
-
-- **1920×1440** convient à une console dont l'image est surtout en 4:3 : 1440 fait exactement 3 × 480, donc chaque ligne est simplement triplée, alors que le 1080p demande un peu de lissage (× 2,25). Ce n'est pas un format de télé standard : beaucoup d'écrans risquent de le refuser. Le circuit devrait atteindre environ 178 MHz ; il atteint aujourd'hui 175 à 180 MHz.
-- **2560×1440** demande une puce HDMI séparée, comme la MS7210, et une carte sur mesure. Nous n'avons pas trouvé sa documentation officielle, mais un [pilote Linux](https://github.com/avmwww/ms7210-linux-driver) public montre comment la régler.
-
-Aucun des deux n'ajoute de détail : la console dessine toujours 480 lignes. Le 1080p passe d'abord ; l'agrandissement est prévu avec une taille réglable, pour pouvoir essayer le 1920×1440 plus tard sur la même carte.
+| 1280×720 | ~0,74 Gbit/s | implémenté & validé en simulation + Gowin |
+| 1920×1080 | 1,49 Gbit/s | implémenté & validé en simulation + Gowin |
+| 1920×1440 (4:3) | ~1,78 Gbit/s | implémenté & validé en simulation + Gowin (`194,2 / 180,6 MHz` vs `178,0 MHz`) |
+| 2560×1440 | ~2,42 Gbit/s | impossible sans puce HDMI externe (ex. MS7210) |
 
 ## Matériel pour l'essai
 
 - Sipeed Tang Primer 25K avec sa base (Dock)
 - module Sipeed PMOD DVI, sur le connecteur dont les broches sont dans [src/primer25k.cst](src/primer25k.cst)
 
-L'écran doit montrer des barres de couleur, un carré qui glisse, un dégradé de gris, des rayures d'un pixel et un cadre blanc sur les quatre bords. Un bip passe de gauche à droite. Bouton S1 enfoncé : image sans les données du son.
+> **Avertissement important sur les broches :** `src/cube_room.cst` assigne actuellement `clk54` à la broche **`E2`** (l'oscillateur **50 MHz** intégré à la Tang Primer 25K Dock) uniquement pour mesurer la vitesse et la place. Avant de brancher une vraie GameCube, il faudra impérativement déplacer `clk54` vers une broche **`GCLKT` / `PLL_T_IN`** libre (ex. `C11` sur PMOD 1 ou `E11` sur PMOD 2) avec les broches vidéo, audio et Joybus.
 
 ## Fabriquer le fichier de la carte, refaire les contrôles
 
