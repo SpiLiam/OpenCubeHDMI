@@ -29,6 +29,21 @@ What was checked:
 
 Known doubt: the clock multiplier is 14.875, and the Gowin speed report ignores the decimal part. The spare version (`whole`) uses 15 instead: 150 MHz, 1 % fast, which is outside the HDMI tolerance of 0.5 %.
 
+## Beyond 1080p
+
+Calculated, not tried. The chip's data sheet allows up to 2.0 Gbit/s on each output pair.
+
+| Picture, 60 Hz | On each pair | With this chip alone |
+|---|---|---|
+| 1920×1080 | 1.49 Gbit/s | yes, the current goal |
+| 1920×1440 (4:3) | about 1.78 Gbit/s | possible on paper |
+| 2560×1440 | about 2.42 Gbit/s | no |
+
+- **1920×1440** suits a console whose picture is mostly 4:3: 1440 is exactly 3 × 480, so every line is simply tripled, where 1080p needs some smoothing (× 2.25). It is not a standard television mode, so many screens may refuse it. The logic would have to reach about 178 MHz, above the 160 to 173 MHz of today.
+- **2560×1440** needs a separate HDMI transmitter chip, such as the MS7210, and a custom board. We have not found public documentation for its registers.
+
+Neither adds detail: the console still draws 480 lines. 1080p comes first; the enlarging step is planned with an adjustable size, so that 1920×1440 can be tried later on the same board.
+
 ## Hardware for the test
 
 - Sipeed Tang Primer 25K with its dock

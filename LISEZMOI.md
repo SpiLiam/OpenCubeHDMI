@@ -25,6 +25,21 @@ Vitesse selon l'outil de Gowin : 160 MHz (puce révision A) et 173 MHz (révisio
 
 Doute connu : l'horloge est multipliée par 14,875, et le rapport de vitesse de Gowin ignore la partie décimale. La version de secours (`whole`) multiplie par 15 : 150 MHz, 1 % trop rapide, hors de la tolérance HDMI de 0,5 %.
 
+## Au-delà du 1080p
+
+Calculé, pas essayé. La fiche de la puce permet jusqu'à 2,0 Gbit/s par paire de sortie.
+
+| Image, 60 Hz | Par paire | Avec cette puce seule |
+|---|---|---|
+| 1920×1080 | 1,49 Gbit/s | oui, le but actuel |
+| 1920×1440 (4:3) | environ 1,78 Gbit/s | possible sur le papier |
+| 2560×1440 | environ 2,42 Gbit/s | non |
+
+- **1920×1440** convient à une console dont l'image est surtout en 4:3 : 1440 fait exactement 3 × 480, donc chaque ligne est simplement triplée, alors que le 1080p demande un peu de lissage (× 2,25). Ce n'est pas un format de télé standard : beaucoup d'écrans risquent de le refuser. Le circuit devrait atteindre environ 178 MHz, au-dessus des 160 à 173 MHz actuels.
+- **2560×1440** demande une puce HDMI séparée, comme la MS7210, et une carte sur mesure. Nous n'avons pas trouvé de documentation publique de ses réglages.
+
+Aucun des deux n'ajoute de détail : la console dessine toujours 480 lignes. Le 1080p passe d'abord ; l'agrandissement est prévu avec une taille réglable, pour pouvoir essayer le 1920×1440 plus tard sur la même carte.
+
 ## Matériel pour l'essai
 
 - Sipeed Tang Primer 25K avec sa base (Dock)
