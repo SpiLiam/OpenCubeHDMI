@@ -1,0 +1,43 @@
+# OpenCubeHDMI
+
+Sortie HDMI 1080p à 60 images par seconde **avec le son** pour la GameCube, avec une puce Gowin GW5A-25. [English version](README.md)
+
+> **Projet qui démarre. Rien n'a encore tourné sur une vraie carte, et rien ne lit encore la console.**
+> Pour l'instant c'est une mire avec un bip, vérifiée en simulation et par l'outil de Gowin. N'achetez rien et ne soudez rien sur cette seule base.
+
+![La mire](docs/test-picture.png)
+
+## Pourquoi
+
+Les mods HDMI libres habituels sortent l'image de la console telle quelle, jusqu'au 480p, et c'est la télé qui l'agrandit. Ici, le but est de l'agrandir dans la console, avec une puce assez rapide pour le 1080p.
+
+## Où on en est
+
+| Étape | État |
+|---|---|
+| Émetteur HDMI 1080p60 avec son 48 kHz | bon en simulation |
+| Essai sur une Sipeed Tang Primer 25K | en attente de la carte |
+| Lire l'image et le son du port numérique de la GameCube | à faire |
+| Agrandir le 480p en 1080p | à faire |
+| 480i propre, carte à loger dans la console | à faire |
+
+Vitesse selon l'outil de Gowin : 160 MHz (puce révision A) et 173 MHz (révision B), 148,75 nécessaires. 4 % de la puce est utilisé.
+
+Doute connu : l'horloge est multipliée par 14,875, et le rapport de vitesse de Gowin ignore la partie décimale. La version de secours (`whole`) multiplie par 15 : 150 MHz, 1 % trop rapide, hors de la tolérance HDMI de 0,5 %.
+
+## Matériel pour l'essai
+
+- Sipeed Tang Primer 25K avec sa base (Dock)
+- module Sipeed PMOD DVI, sur le connecteur dont les broches sont dans [src/primer25k.cst](src/primer25k.cst)
+
+L'écran doit montrer des barres de couleur, un carré qui glisse, un dégradé de gris, des rayures d'un pixel et un cadre blanc sur les quatre bords. Un bip passe de gauche à droite. Bouton S1 enfoncé : image sans les données du son.
+
+## Fabriquer le fichier de la carte, refaire les contrôles
+
+Les commandes sont dans la [version anglaise](README.md#build-the-file-for-the-board).
+
+## Licence
+
+[CERN-OHL-S-2.0](LICENSE) : on peut utiliser, modifier et vendre, à condition de publier ses modifications sous la même licence.
+
+Projet indépendant, sans lien avec Nintendo ni accord de sa part. GameCube est une marque de Nintendo.

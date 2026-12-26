@@ -1,0 +1,66 @@
+# OpenCubeHDMI
+
+1080p60 HDMI output **with sound** for the GameCube, on a Gowin GW5A-25 FPGA. [Version française](LISEZMOI.md)
+
+> **Early work. Nothing here has run on a real board yet, and nothing reads the console yet.**
+> Today this is a test picture with a beep, checked in simulation and by the Gowin tool. Do not buy parts or solder anything on the strength of it.
+
+![The test picture](docs/test-picture.png)
+
+## Why
+
+The usual open-source HDMI mods for the GameCube output the console's own picture, up to 480p, and the television enlarges it. The plan here is to enlarge it inside the console, with a chip fast enough for 1080p.
+
+## State
+
+| Step | State |
+|---|---|
+| HDMI 1080p60 transmitter with 48 kHz sound | works in simulation |
+| Test on a Sipeed Tang Primer 25K | waiting for the board |
+| Read the picture and sound of the GameCube digital port | to do |
+| Enlarge 480p to 1080p | to do |
+| Clean 480i, board to fit in the console | to do |
+
+What was checked:
+
+- The signal is read back by a separate decoder ([test/check.py](test/check.py)): timing, picture, balance of ones and zeros, correction codes, every sound sample.
+- The whole design runs with Gowin's own models of the clock block and serial outputs.
+- Gowin tool V1.9.11.03 Education: 160 MHz (chip revision A) and 173 MHz (revision B), 148.75 needed. 4 % of the chip is used.
+
+Known doubt: the clock multiplier is 14.875, and the Gowin speed report ignores the decimal part. The spare version (`whole`) uses 15 instead: 150 MHz, 1 % fast, which is outside the HDMI tolerance of 0.5 %.
+
+## Hardware for the test
+
+- Sipeed Tang Primer 25K with its dock
+- Sipeed PMOD DVI module, on the connector whose pins are in [src/primer25k.cst](src/primer25k.cst)
+
+The picture shows colour bars, a sliding square, a grey ramp, one-pixel stripes and a white border on all four sides. A beep goes from left to right. Holding button S1 removes the sound data.
+
+## Build the file for the board
+
+With [GOWIN EDA Education](https://www.gowinsemi.com/en/support/download_eda/), from this folder:
+
+```
+gw_sh tools/gowin.tcl A          # or B, the revision of the chip
+gw_sh tools/gowin.tcl A whole    # spare version
+```
+
+The file is `build/image1080p_A/impl/pnr/image1080p_A.fs`.
+
+## Run the checks
+
+Only Docker is needed:
+
+```
+tools/run.sh test
+GOWIN_IDE=/path/to/gowin/IDE tools/run.sh test      # adds the whole design with Gowin's models
+OSS_CAD=/path/to/oss-cad-suite tools/run.sh speed   # speed with the open tools
+```
+
+`speed` needs [oss-cad-suite](https://github.com/YosysHQ/oss-cad-suite-build) for Linux. The 2026-12-26 build crashes on this chip; 2026-12-22 works.
+
+## Licence
+
+[CERN-OHL-S-2.0](LICENSE): use it, change it, sell it, but publish your changes under the same licence.
+
+An independent project, not linked to or approved by Nintendo. GameCube is a trademark of Nintendo.
