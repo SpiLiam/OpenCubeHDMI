@@ -15,13 +15,27 @@ verilator --binary --timing -O3 -CFLAGS -O2 -Wno-fatal -Wno-WIDTH -Wno-TIMESCALE
 ./obj_dir/bench > /dev/null
 python3 /work/test/check.py
 
-echo "--- console to screen"
 mkdir -p /tmp/c && cd /tmp/c
-python3 /work/test/console.py
 verilator --binary --timing -O3 -CFLAGS -O2 -Wno-fatal -Wno-WIDTH -Wno-TIMESCALEMOD -j 4 -o bench --top-module bench_cube /work/test/bench_cube.v \
     /work/src/cube.v /work/src/cube_port.v /work/src/cube_sound.v /work/src/enlarge.v /work/src/hdmi_tx.v > verilator.log 2>&1 || { tail -20 verilator.log; exit 1; }
-./obj_dir/bench | grep -v finish
-python3 /work/test/check.py console
+one() {     # what the console sends, options of the bench
+    mkdir -p /tmp/c/$1 && cd /tmp/c/$1
+    echo "--- console to screen, $1"
+    python3 /work/test/console.py $1
+    shift
+    /tmp/c/obj_dir/bench "$@" | grep -v finish
+    python3 /work/test/check.py console
+}
+(one 480p > 480p.txt; true) & (one smooth +smooth > smooth.txt; true) & (one 480i +size=1801800 > 480i.txt; true) & wait
+cat 480p.txt smooth.txt 480i.txt
+change() {  # first mode, second mode, their sizes
+    mkdir -p /tmp/c/$1-$2 && cd /tmp/c/$1-$2 && cp ../$1/port.hex port.hex && cp ../$2/port.hex after.hex
+    echo "--- $1, then $2"
+    ../obj_dir/bench +size=$3 +change=$4 | grep -v finish
+}
+change 480i 480p 1801800 900900 > change1.txt & change 480p 480i 900900 1801800 > change2.txt & wait
+cat change1.txt change2.txt
+if [ "$(cat /tmp/c/*.txt | grep -c '^ok')" != 53 ] || grep -q BAD /tmp/c/*.txt; then echo "BAD  console to screen"; exit 1; fi
 
 # The whole design with the maker's models, when the official tool is there.
 maker=/gowin/simlib/gw5a/prim_sim.v

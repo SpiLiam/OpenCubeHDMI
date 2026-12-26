@@ -1,12 +1,15 @@
 // SPDX-FileCopyrightText: 2026 SpiLiam
 // SPDX-License-Identifier: CERN-OHL-S-2.0
 // Source: https://github.com/SpiLiam/OpenCubeHDMI
-// 720x480 to 1440x1080, in the middle of a 1920x1080 picture.
+// 720x480, or the 720x240 of a field, to 1440x1080, in the middle of a 1920x1080 picture.
 //
 // Width: every point twice. Height: 9 lines out of 4 rows. A line that falls inside one row is that row; one that lies
 // across two is their mix, by the share of each (3 lines of 9). `smooth` mixes on every line instead, for smoother edges.
 //
-// The rows come in a little faster than they leave: 24 rows of lead at the bottom, so 32 rows of memory are enough and
+// A field has every other row. Its 9 lines come from 2 rows, always as a mix by distance, and the lower field is placed
+// half a row lower: still pictures stand still.
+//
+// The rows come in a little faster than they leave: 24 rows of lead at the bottom (12 in a field), so 32 rows of memory are enough and
 // the picture is late by less than 1 ms.
 module enlarge #(
     parameter PICTURE_DELAY = 4         // rgb answers this many clocks after x and y
@@ -20,6 +23,8 @@ module enlarge #(
     input  wire        clk,
     input  wire        shown,           // 0: no usable picture, plain dark blue
     input  wire        smooth,
+    input  wire        interlaced,      // of the picture that comes in, from the console's clock
+    input  wire        lower,
     input  wire [11:0] x,
     input  wire [10:0] y,
     output reg  [23:0] rgb
@@ -42,33 +47,51 @@ module enlarge #(
     end
 
     // ------------------------------------------------------------ which rows, once a line
+    // Row -1 and the row after the last one do not exist: they get no weight.
     reg [3:0] phase;                    // line, modulo 9
-    reg [4:0] upper;                    // the upper of the two rows; row -1 and row 480 get no weight
-    reg [4:0] weight;                   // of the lower row, in 16ths
+    reg [8:0] upper;                    // the upper of the two rows, from -1
+    reg [4:0] weight, wanted;           // of the lower row, in 16ths
     reg [4:0] even_row, odd_row;
-    reg       turn, next_first, up, swap;
+    reg       turn, next_first, up, swap, above_all, below_all;
+    reg [1:0] interlaced_in, lower_in;
+    reg       field, field_lower;       // what is being shown
     always @(posedge clk) begin
+        interlaced_in <= {interlaced_in[0], interlaced};
+        lower_in      <= {lower_in[0], lower};
+        if (y == 11'd1100) begin field <= interlaced_in[1]; field_lower <= lower_in[1]; end
+
         turn       <= x == LEFT + WIDTH + 40;
         next_first <= y == V_TOTAL - 1;
-        up         <= phase == 0 || phase == 2 || phase == 5 || phase == 7;
+        up         <= !field ? phase == 0 || phase == 2 || phase == 5 || phase == 7
+                    : field_lower ? phase == 2 || phase == 7 : phase == 0 || phase == 5;
         if (turn) begin
             phase <= next_first || phase == 4'd8 ? 4'd0 : phase + 4'd1;
-            upper <= next_first ? 5'd31 : upper + {4'd0, up};
+            upper <= next_first ? 9'd511 : upper + {8'd0, up};
         end
-        case (phase)
-            4'd0:    weight <= smooth && upper != 5'd31 ? 5'd12 : 5'd16;
-            4'd1:    weight <= smooth ? 5'd3  : 5'd0;
-            4'd2:    weight <= smooth ? 5'd10 : 5'd12;
-            4'd3:    weight <= smooth ? 5'd1  : 5'd0;
-            4'd4:    weight <= 5'd8;
-            4'd5:    weight <= smooth ? 5'd15 : 5'd16;
-            4'd6:    weight <= smooth ? 5'd6  : 5'd4;
-            4'd7:    weight <= smooth ? 5'd13 : 5'd16;
-            default: weight <= smooth && y != 11'd1079 ? 5'd4 : 5'd0;
+        case ({field, field ? field_lower : smooth, phase})
+            {2'b00, 4'd0}: wanted <= 5'd16; {2'b00, 4'd1}: wanted <= 5'd0;  {2'b00, 4'd2}: wanted <= 5'd12;
+            {2'b00, 4'd3}: wanted <= 5'd0;  {2'b00, 4'd4}: wanted <= 5'd8;  {2'b00, 4'd5}: wanted <= 5'd16;
+            {2'b00, 4'd6}: wanted <= 5'd4;  {2'b00, 4'd7}: wanted <= 5'd16; {2'b00, 4'd8}: wanted <= 5'd0;
+
+            {2'b01, 4'd0}: wanted <= 5'd12; {2'b01, 4'd1}: wanted <= 5'd3;  {2'b01, 4'd2}: wanted <= 5'd10;
+            {2'b01, 4'd3}: wanted <= 5'd1;  {2'b01, 4'd4}: wanted <= 5'd8;  {2'b01, 4'd5}: wanted <= 5'd15;
+            {2'b01, 4'd6}: wanted <= 5'd6;  {2'b01, 4'd7}: wanted <= 5'd13; {2'b01, 4'd8}: wanted <= 5'd4;
+
+            {2'b10, 4'd0}: wanted <= 5'd14; {2'b10, 4'd1}: wanted <= 5'd1;  {2'b10, 4'd2}: wanted <= 5'd5;
+            {2'b10, 4'd3}: wanted <= 5'd8;  {2'b10, 4'd4}: wanted <= 5'd12; {2'b10, 4'd5}: wanted <= 5'd16;
+            {2'b10, 4'd6}: wanted <= 5'd3;  {2'b10, 4'd7}: wanted <= 5'd7;  {2'b10, 4'd8}: wanted <= 5'd10;
+
+            {2'b11, 4'd0}: wanted <= 5'd6;  {2'b11, 4'd1}: wanted <= 5'd9;  {2'b11, 4'd2}: wanted <= 5'd13;
+            {2'b11, 4'd3}: wanted <= 5'd0;  {2'b11, 4'd4}: wanted <= 5'd4;  {2'b11, 4'd5}: wanted <= 5'd8;
+            {2'b11, 4'd6}: wanted <= 5'd11; {2'b11, 4'd7}: wanted <= 5'd15; {2'b11, 4'd8}: wanted <= 5'd2;
+            default:       wanted <= 5'd0;
         endcase
-        swap     <= upper[0];
-        even_row <= upper[0] ? upper + 5'd1 : upper;
-        odd_row  <= upper[0] ? upper : upper + 5'd1;
+        above_all <= upper == 9'd511;
+        below_all <= upper == (field ? 9'd239 : 9'd479);
+        weight    <= above_all ? 5'd16 : below_all ? 5'd0 : wanted;
+        swap      <= upper[0];
+        even_row  <= upper[0] ? upper[4:0] + 5'd1 : upper[4:0];
+        odd_row   <= upper[0] ? upper[4:0] : upper[4:0] + 5'd1;
     end
 
     // ------------------------------------------------------------ read two rows, mix them

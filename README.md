@@ -17,19 +17,22 @@ The usual open-source HDMI mods for the GameCube output the console's own pictur
 |---|---|
 | HDMI 1080p60 transmitter with 48 kHz sound | works in simulation |
 | Test on a Sipeed Tang Primer 25K | waiting for the board |
-| Read the picture and sound of the GameCube digital port (480p) | works in simulation |
+| Read the picture and sound of the GameCube digital port, 480p and 480i | works in simulation |
 | Enlarge 480p to 1080p, in step with the console | works in simulation |
 | Choose the pins and connect a real console | to do |
-| Clean 480i, board to fit in the console | to do |
+| 240p and the 50 Hz modes | to do |
+| Flicker-free 480i (needs a memory chip), board to fit in the console | to do |
 
 What was checked:
 
 - The signal is read back by a separate decoder ([test/check.py](test/check.py)): timing, picture, balance of ones and zeros, correction codes, every sound sample.
 - The whole design runs with Gowin's own models of the clock block and serial outputs.
-- A simulated console ([test/console.py](test/console.py)) sends a 480p picture and sound as the real port does. The screen side is compared with a picture worked out separately: every point is right, within 1.3 % of rounding, and no sound sample is lost.
-- Gowin tool V1.9.11.03 Education, for the whole chip: 172 MHz (chip revision A) and 178 MHz (revision B), 148.4 needed. It uses about 5 % of the logic and 58 % of the memory.
+- A simulated console ([test/console.py](test/console.py)) sends 480p or 480i pictures and sound as the real port does, and changes mode along the way. The screen side is compared with a picture worked out separately: every point is right, within 1.3 % of rounding, and no sound sample is lost.
+- Gowin tool V1.9.11.03 Education, for the whole chip: 178 MHz (chip revision A) and 174 MHz (revision B), 148.4 needed. It uses about 6 % of the logic and 58 % of the memory.
 
 How it works: each point is doubled in width (720 to 1440). In height, 9 lines are made from 4 rows and only 3 of them are a mix, so the picture stays sharp. The screen's clock is made from the console's 54 MHz (× 250 / 91), so both pictures last exactly as long: standard 1080p at 59.94 Hz, no skipped picture, and less than 1 ms of delay.
+
+480i sends every other row, 60 times a second. Each of these fields is enlarged by itself, at its true height, so nothing has to wait for the next one. Fine details still flicker as they do on any simple converter; removing that takes a memory chip.
 
 Known doubt: these clocks use decimal settings, which the Gowin speed report ignores. In the test picture the multiplier is 14.875. The spare version (`whole`) uses 15 instead: 150 MHz, 1 % fast, which is outside the HDMI tolerance of 0.5 %.
 
@@ -43,7 +46,7 @@ Calculated, not tried. The chip's data sheet allows up to 2.0 Gbit/s on each out
 | 1920×1440 (4:3) | about 1.78 Gbit/s | possible on paper |
 | 2560×1440 | about 2.42 Gbit/s | no |
 
-- **1920×1440** suits a console whose picture is mostly 4:3: 1440 is exactly 3 × 480, so every line is simply tripled, where 1080p needs some smoothing (× 2.25). It is not a standard television mode, so many screens may refuse it. The logic would have to reach about 178 MHz; today it reaches 172 to 178 MHz.
+- **1920×1440** suits a console whose picture is mostly 4:3: 1440 is exactly 3 × 480, so every line is simply tripled, where 1080p needs some smoothing (× 2.25). It is not a standard television mode, so many screens may refuse it. The logic would have to reach about 178 MHz; today it reaches 174 to 178 MHz.
 - **2560×1440** needs a separate HDMI transmitter chip, such as the MS7210, and a custom board. We have not found its official documentation, but a public [Linux driver](https://github.com/avmwww/ms7210-linux-driver) shows how it is set up.
 
 Neither adds detail: the console still draws 480 lines. 1080p comes first; the enlarging step is planned with an adjustable size, so that 1920×1440 can be tried later on the same board.

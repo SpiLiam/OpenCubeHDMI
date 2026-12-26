@@ -204,7 +204,8 @@ module hdmi_tx #(
     // ------------------------------------------------------------ line up with the picture
     // The picture answers PICTURE_DELAY clocks after (x, y); blanking is ready after 2.
     localparam WAIT = PICTURE_DELAY - 2;
-    reg [14:0] line_up [0:WAIT];
+    // plain registers: the Gowin tool would otherwise make slower shift memories of these and of the ones in tmds_lane
+    reg [14:0] line_up [0:WAIT] /* synthesis syn_srlstyle = "registers" */;
     integer i;
     always @* line_up[0] = {kind2, w2, w1, w0};
     always @(posedge clk) for (i = 0; i < WAIT; i = i + 1) line_up[i + 1] <= line_up[i];
@@ -225,8 +226,9 @@ module tmds_lane #(parameter LANE = 0) (
 );
     // 1: how many ones
     reg [7:0] c1;
-    reg [2:0] low1, high1, kind1;
-    reg [3:0] word1;
+    reg [2:0] low1, high1;
+    reg [2:0] kind1 /* synthesis syn_srlstyle = "registers" */;
+    reg [3:0] word1 /* synthesis syn_srlstyle = "registers" */;
     always @(posedge clk) begin
         c1    <= color;
         low1  <= color[0] + color[1] + color[2] + color[3];
@@ -235,8 +237,8 @@ module tmds_lane #(parameter LANE = 0) (
     end
     // 2: xor or xnor
     reg [7:0] c2;
-    reg [2:0] kind2;
-    reg [3:0] word2;
+    reg [2:0] kind2 /* synthesis syn_srlstyle = "registers" */;
+    reg [3:0] word2 /* synthesis syn_srlstyle = "registers" */;
     reg       xnor2;
     wire [3:0] ones1 = low1 + high1;
     always @(posedge clk) begin
@@ -245,8 +247,8 @@ module tmds_lane #(parameter LANE = 0) (
     end
     // 3: fewest changes. Bit n is the parity of bits 0..n, inverted on odd n for xnor.
     reg [8:0] m3;
-    reg [2:0] kind3;
-    reg [3:0] word3;
+    reg [2:0] kind3 /* synthesis syn_srlstyle = "registers" */;
+    reg [3:0] word3 /* synthesis syn_srlstyle = "registers" */;
     always @(posedge clk) begin
         m3 <= {!xnor2, ^c2[7:0] ^ xnor2, ^c2[6:0], ^c2[5:0] ^ xnor2, ^c2[4:0],
                ^c2[3:0] ^ xnor2, ^c2[2:0], ^c2[1:0] ^ xnor2, c2[0]};

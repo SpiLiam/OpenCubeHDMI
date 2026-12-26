@@ -15,27 +15,30 @@ module cube (
     output wire [9:0] tmds0, tmds1, tmds2,
     output reg        shown
 );
-    wire        write, started;
+    wire        write, started, interlaced, lower;
     wire [4:0]  write_row;
     wire [9:0]  write_column;
     wire [15:0] write_point;
-    cube_port port (clk54, data, csel, write, write_row, write_column, write_point, started);
+    cube_port port (clk54, data, csel, write, write_row, write_column, write_point, started,
+                    interlaced, lower);
 
     wire [11:0] x;
     wire [10:0] y;
     wire [23:0] rgb;
     enlarge #(.PICTURE_DELAY(4)) enlarge (clk54, write, write_row, write_column, write_point,
-                                          clk, shown, smooth, x, y, rgb);
+                                          clk, shown, smooth, interlaced, lower, x, y, rgb);
 
     // Our line 0 starts one line after the first two rows are in. Once set, both pictures keep in step by themselves:
-    // moving again means that the console changed something.
+    // moving again means that the console changed something. The lower field comes half a line later: it does not count.
     reg [2:0] arrive;
+    reg [1:0] lower_in;
     reg       arrived, near, restart, seen;
     always @(posedge clk) begin
         arrive  <= {arrive[1:0], started};
         arrived <= arrive[2] != arrive[1];
         near    <= (y == 11'd1124 && x < 12'd32) || (y == 11'd1123 && x >= 12'd2168);
-        restart <= arrived && !near;
+        lower_in <= {lower_in[0], lower};
+        restart <= arrived && !near && !lower_in[1];
         if (reset) begin
             seen <= 1'b0; shown <= 1'b0;
         end else if (arrived)

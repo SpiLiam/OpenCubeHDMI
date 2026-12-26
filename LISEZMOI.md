@@ -17,16 +17,19 @@ Les mods HDMI libres habituels sortent l'image de la console telle quelle, jusqu
 |---|---|
 | Émetteur HDMI 1080p60 avec son 48 kHz | bon en simulation |
 | Essai sur une Sipeed Tang Primer 25K | en attente de la carte |
-| Lire l'image et le son du port numérique de la GameCube (480p) | bon en simulation |
+| Lire l'image et le son du port numérique de la GameCube, 480p et 480i | bon en simulation |
 | Agrandir le 480p en 1080p, calé sur la console | bon en simulation |
 | Choisir les broches et brancher une vraie console | à faire |
-| 480i propre, carte à loger dans la console | à faire |
+| 240p et modes 50 Hz | à faire |
+| 480i sans scintillement (demande une puce mémoire), carte à loger dans la console | à faire |
 
-Une fausse console ([test/console.py](test/console.py)) envoie une image 480p et du son comme le vrai port. Ce que reçoit l'écran est comparé à une image calculée à part : chaque point est juste, à 1,3 % d'arrondi près, et aucun échantillon de son n'est perdu.
+Une fausse console ([test/console.py](test/console.py)) envoie des images 480p ou 480i et du son comme le vrai port, et change de mode en cours de route. Ce que reçoit l'écran est comparé à une image calculée à part : chaque point est juste, à 1,3 % d'arrondi près, et aucun échantillon de son n'est perdu.
 
-Vitesse selon l'outil de Gowin, puce complète : 172 MHz (révision A) et 178 MHz (révision B), 148,4 nécessaires. Environ 5 % de la logique et 58 % de la mémoire sont utilisés.
+Vitesse selon l'outil de Gowin, puce complète : 178 MHz (révision A) et 174 MHz (révision B), 148,4 nécessaires. Environ 6 % de la logique et 58 % de la mémoire sont utilisés.
 
 Fonctionnement : chaque point est doublé en largeur (720 vers 1440). En hauteur, 4 rangées donnent 9 lignes, dont 3 seulement sont un mélange : l'image reste nette. L'horloge de l'écran est tirée des 54 MHz de la console (× 250 / 91), donc les deux images durent exactement pareil : 1080p standard à 59,94 Hz, sans image sautée, avec moins de 1 ms de retard.
+
+Le 480i envoie une rangée sur deux, 60 fois par seconde. Chaque demi-image est agrandie seule, à sa vraie hauteur, sans attendre la suivante. Les détails fins scintillent encore, comme avec tout convertisseur simple ; pour l'éviter, il faut une puce mémoire.
 
 Doute connu : ces horloges ont des réglages décimaux, que le rapport de vitesse de Gowin ignore. Pour la mire, le multiplicateur est 14,875. La version de secours (`whole`) multiplie par 15 : 150 MHz, 1 % trop rapide, hors de la tolérance HDMI de 0,5 %.
 
@@ -40,7 +43,7 @@ Calculé, pas essayé. La fiche de la puce permet jusqu'à 2,0 Gbit/s par paire 
 | 1920×1440 (4:3) | environ 1,78 Gbit/s | possible sur le papier |
 | 2560×1440 | environ 2,42 Gbit/s | non |
 
-- **1920×1440** convient à une console dont l'image est surtout en 4:3 : 1440 fait exactement 3 × 480, donc chaque ligne est simplement triplée, alors que le 1080p demande un peu de lissage (× 2,25). Ce n'est pas un format de télé standard : beaucoup d'écrans risquent de le refuser. Le circuit devrait atteindre environ 178 MHz ; il atteint aujourd'hui 172 à 178 MHz.
+- **1920×1440** convient à une console dont l'image est surtout en 4:3 : 1440 fait exactement 3 × 480, donc chaque ligne est simplement triplée, alors que le 1080p demande un peu de lissage (× 2,25). Ce n'est pas un format de télé standard : beaucoup d'écrans risquent de le refuser. Le circuit devrait atteindre environ 178 MHz ; il atteint aujourd'hui 174 à 178 MHz.
 - **2560×1440** demande une puce HDMI séparée, comme la MS7210, et une carte sur mesure. Nous n'avons pas trouvé sa documentation officielle, mais un [pilote Linux](https://github.com/avmwww/ms7210-linux-driver) public montre comment la régler.
 
 Aucun des deux n'ajoute de détail : la console dessine toujours 480 lignes. Le 1080p passe d'abord ; l'agrandissement est prévu avec une taille réglable, pour pouvoir essayer le 1920×1440 plus tard sur la même carte.

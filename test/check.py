@@ -71,19 +71,25 @@ check(set(vfall - vrise[:len(vfall)]) == {2200 * 5} and set(vrise) <= set(rise),
 starts = np.array(starts)
 check(all((r - s) % 2200 == 2008 for r, s in zip(rise[5:900], starts[5:900])), "picture placed 2008 clocks before the sync")
 
-first = starts[np.flatnonzero(np.diff(starts) > 2200)[0] + 1]
-rows = [first + 2200 * r for r in range(1080)]
-if rows[-1] + 1920 <= n:
+seconds = starts[np.flatnonzero(np.diff(starts) > 2200) + 1]
+tops = [starts[0], seconds[0]] if console else [seconds[0]]
+expected = np.load("expected.npy") if console else None
+order = []
+for first in tops:
+    rows = [first + 2200 * r for r in range(1080)]
+    if rows[-1] + 1920 > n: check(False, "a whole picture"); continue
     picture = np.stack([np.stack([color[lanes[k][s:s + 1920]] for k in (2, 1, 0)], axis=-1) for s in rows]).astype(np.uint8)
-    check(len(picture) == 1080, "1080 lines of 1920 pixels")
+    open("picture%d.ppm" % len(order), "wb").write(b"P6 1920 1080 255\n" + picture.tobytes())
     if console:
-        gap = np.abs(picture - np.load("expected.npy"))
+        gaps = [np.abs(picture - e) for e in expected]
+        order.append(int(np.argmin([g.mean() for g in gaps]))); gap = gaps[order[-1]]
         check(gap.max() <= 4, f"every point as expected, within {gap.max():.1f} of 255 (mean {gap.mean():.2f})")
-    else: check((picture[0] == 255).all() and (picture[-1] == 255).all() and (picture[:, 0] == 255).all() and (picture[:, -1] == 255).all(), "white border on the four sides")
-    if not console: check([tuple(picture[100, 120 + 240 * b] // 255) for b in range(8)] ==
+        continue
+    order.append(0)
+    check((picture[0] == 255).all() and (picture[-1] == 255).all() and (picture[:, 0] == 255).all() and (picture[:, -1] == 255).all(), "white border on the four sides")
+    check([tuple(picture[100, 120 + 240 * b] // 255) for b in range(8)] ==
           [(1, 1, 1), (1, 1, 0), (0, 1, 1), (0, 1, 0), (1, 0, 1), (1, 0, 0), (0, 0, 1), (0, 0, 0)], "colour bars")
-    header = f"P6 1920 1080 255\n".encode()
-    open("picture.ppm", "wb").write(header + picture.tobytes())
+if console: check(len(set(order)) == len(expected), "both fields, one after the other" if len(expected) == 2 else "two pictures alike")
 # direct current balance during the picture
 worst = 0
 for s in rows[::40]:
