@@ -7,13 +7,17 @@ Sortie HDMI **720p, 1080p et 1920×1440** **avec le son** pour la GameCube, sur 
 
 ![La mire](docs/test-picture.png)
 
-### Presets One-Click & OSD en action (simulation Verilator 1080p sur vrais jeux)
+### Presets Vague I, validation multi-jeux & OSD (simulation Verilator TMDS réelle)
 
-Rendus produits à partir de captures natives `1×` (`720×480`) de *Mario Kart: Double Dash!!* (gameplay pur) et *The Wind Waker* passées dans la sortie TMDS 10 bits complète — **[rapport visuel complet & zooms 4× (`docs/PRESETS.md`)](docs/PRESETS.md)** :
+Rendus produits à partir de **12 vraies captures GameCube** (*Mario Kart: Double Dash!!*, *Wind Waker*, *Super Mario Sunshine*, *Luigi's Mansion*, *Metroid Prime*, *Star Fox Adventures*, *Pikmin 2*, *Sonic Heroes*, *Mario Party 5*, *Pokémon Colosseum*, *Tales of Symphonia*, *FF: Crystal Chronicles*) en `480p`/`480i`/`576p`/`576i` × `720p`/`1080p`/`1440p` — **[rapport visuel Vague I (`docs/PRESETS.md`)](docs/PRESETS.md)** · **[matrice de compatibilité 12/12 (`docs/COMPATIBILITY.md`)](docs/COMPATIBILITY.md)** :
 
-| Défilement des presets (`HD PURE` → `CRT BVM`) + loupe 4× | Parcours du menu OSD réel (`PRESET < CRT PVM >`) |
+| Défilement des presets (`HD PURE` → `CRT BVM`) + loupe 4× | Galerie animée 12 jeux décodée TMDS (`12/12 PASS`) |
 |---|---|
-| ![Démo des presets](docs/presets-demo.gif) | ![Tour de l'OSD](docs/osd-tour.gif) |
+| ![Démo des presets](docs/presets-demo.gif) | ![Galerie 12 jeux](docs/games-showcase.gif) |
+
+| Parcours du menu OSD réel (`PRESET < CRT PVM >`) |
+|---|
+| ![Tour de l'OSD](docs/osd-tour.gif) |
 
 ### Menu à l'écran (simulation)
 
@@ -35,7 +39,7 @@ Les mods HDMI libres habituels sortent l'image de la console telle quelle, jusqu
 |---|---|
 | Émetteur HDMI 720p / 1080p / 1440p CVT-RB `+H/-V`, 50 et 60 Hz, Auto Game Mode, SPD `0x83`, HDMI 2.1 ALLM `0x81`, GCP `AVMUTE`, mode DVI, Audio Pro 32/48 kHz atomique | bon en simulation |
 | Lecture du port numérique GameCube : 480p, 480i, 240p (263 et 262 lignes, GBI/Swiss), et en 50 Hz 576p, 576i, 288p (312/313 lignes) | bon en simulation |
-| Agrandissement calé sur la console : **4:3 et 16:9**, `SHARP` / `SMOOTH` / `CRISP`, **ELA 5 directions latence 0**, **scanlines CRT bloom & 6 masques** (`OFF` / `GRILLE` / `SLOT` / `SHADOW` / `RGB 3PX` / `LCD GRID`), **8 LUT couleur 1D**, **5 modes zoom/crop** (dont `GBP`), **`BT.601` / `BT.709` 9 bits Full / TV Limited**, **coring RGB565**, mires `BARS` / `GRID` / `PLUGE` / `CHECK` | bon en simulation |
+| Agrandissement calé sur la console : **4:3 et 16:9**, **`SHARP` / `SMOOTH` / `CRISP` / `ULTRA`**, **dé-dithering Bayer 2D + CAS 2D à 54 MHz**, **FXAA-lite ±3 px**, **ELA 5 directions latence 0**, **scanlines CRT bloom & 6 masques**, **LUT 3D tétraédrique `9³×8` 12 bits + dithering TPDF**, **5 modes zoom/crop** (`INT 2X` sans rebouclage sur 40 lignes), **`BT.601` / `BT.709` 9 bits Full / TV Limited**, mires `BARS` / `GRID` / `PLUGE` / `CHECK` | bon en simulation |
 | Menu translucide **2 pages / 14 lignes** style GameCube (20 réglages + toast mode 2 s + télémétrie `AUD:48/32/NO` & VU-mètres stéréo + profils auto par mode + retour auto 15 s + masquage auto 30 s), Joybus auto-calibrant (`L+R+X+Y`, raccourcis `L+R+X+Y+D-pad`, calibration stick `0x41` Origin, reset usine `S2` au boot / `L+R+X+Y+Start` 3 s) | bon en simulation |
 | Sauvegarde en Flash SPI NOR 8 Mo (`src/flash_cfg.v`, ping-pong 4 Ko `0x7FE000`/`0x7FF000`, CRC-16-CCITT, sentinel `0x5A`), pont USB-C UART (`src/uart_bridge.v` + `tools/opencube-ui.html`), et auto-test TV sans soudure (`src/gc_synth.v` + `src/pll_self.v` + `src/top_selftest.v`) | bon en simulation |
 | Bascule dynamique `148,352 MHz` ↔ `178,022 MHz` (`3× PLLA + DCS`) | bon avec les modèles Gowin |
@@ -45,13 +49,14 @@ Les mods HDMI libres habituels sortent l'image de la console telle quelle, jusqu
 
 ### Fonctionnalités & architecture
 
-- **Tampons de lignes sans SDRAM (`< 1 ms` de latence) :** `12×` banques `SDPB` `1024×16` (`READ_MODE=1`) par moitié (**24 BSRAM** au total, tampon circulaire 32 rangées × 720 px) avec gating `OCE` par banque et `syn_srlstyle = "registers"` ramenant la `RAM16` Rev B de `28` à `2`.
+- **Tampons de lignes sans SDRAM (`< 1 ms` de latence) :** `15×` banques `SDPB` `1024×16` (`READ_MODE=1`) par moitié (**30 BSRAM** au total, tampon circulaire **40 rangées × 720 px** — corrige définitivement le rebouclage `INT 2X` en `480p → 1080p` !) avec gating `OCE` par banque.
 - **Bascule dynamique d'horloge :** `pll_cube.v` génère `148,352 MHz` (`54 × 250 / 91`) pour le 720p (`half=1`) / 1080p et `178,022 MHz` (`54 × 300 / 91`) pour le 1920×1440 via `3× PLLA + DCS`, avec filtre de stabilité `wake_cnt` 64 cycles et registres `second_rst` / `locked_r`.
-- **Traitement d'image (`src/enlarge.v`, `src/color_lut.v`, `PICTURE_DELAY = 39`) :**
+- **Traitement d'image Vague I (`src/pre_filter.v`, `src/enlarge.v`, `src/fxaa_lite.v`, `src/color_lut3d.v`, `PIC_DELAY = 67`) :**
   - **Format & Zoom/Crop :** `4:3` et `16:9` plein écran (bord à bord en 720p / 1080p), plus **`FIT` / `INT` / `CROP640` / `CROP704` / `GBP`** (mise à l'échelle entière `240×160`).
-  - **Bords / netteté :** `SHARP`, `SMOOTH`, et **`CRISP`** (chroma Catmull-Rom 4-tap + accentuation Y sans halo type CAS avec **coring de tramage Bayer RGB565**).
+  - **Pré-filtre 54 MHz (`pre_filter.v`) :** dé-dithering Bayer 2D RGB565 + accentuation luma CAS 2D isotrope sans halo avant stockage en ligne.
+  - **Bords & anti-aliasing :** `SHARP`, `SMOOTH`, **`CRISP`** (Catmull-Rom 4-tap borné + chroma snap guidé par Y), et **`ULTRA`** (ajoute **`fxaa_lite.v`** ±3 px sur 6× `SDPB` `2048×8`, 0 DSP).
   - **Désentrelacement (`480i` / `576i`) :** Bob ou **ELA 5 directions latence 0**.
-  - **Couleurs & LUT 1D :** matrice **`BT.601` / `BT.709` 9 bits**, mode **Full `0–255`** ou **TV Limited `16–235`** (bordures pillarbox à `16`), et 3× `pROM` `2048×8` offrant **`OFF` / `CRT 2.4` / `JP 9300K` / `WARM D55` / `GBA/GBP` / `BOOST` / `VIVID` / `DMG`**.
+  - **Couleurs, LUT 3D & TPDF :** matrice **`BT.601` / `BT.709` 9 bits**, mode **Full `0–255`** ou **TV Limited `16–235`**, **LUT 3D tétraédrique `9×9×9 × 8` en 12 bits** sans conflit (`12× pROMX9` : `OFF` / `CRT 2.4` / `JP 9300K` / `WARM D55` / `GBA/GBP` / `BOOST` / `VIVID` / `DMG`) et **dithering TPDF `12 → 8` bits** supprimant le banding sur les ciels et dégradés.
   - **Scanlines CRT & masques phosphore :** profil cosinus surélevé calé sur les rangées console (`OFF` / `LOW` / `MED` / `HIGH`) avec **préservation du bloom**, plus masques **`OFF` / `GRILLE` / `SLOT` / `SHADOW` / `RGB 3PX` / `LCD GRID`** (0 DSP/BSRAM supplémentaire).
   - **Mires intégrées :** `BARS`, `GRID`, `PLUGE` (niveaux corrigés 720p/1080p/1440p & Full/TV) et `CHECK`, utilisables même sans signal console.
 - **HDMI 1.4b / 2.1 & Audio Pro (`src/hdmi_tx.v`, `src/cube_sound.v`) :**
@@ -59,9 +64,9 @@ Les mods HDMI libres habituels sortent l'image de la console telle quelle, jusqu
   - **DSP Audio Pro :** routage (**`STEREO` / `SWAP` / `MONO` / `MUTE`** avec rampe douce), gain numérique **`-12..+12 dB`** sur 1 multiplicateur DSP multiplexé (**bypass bit-exact à `0 dB`**), soft-clipper (seuil `±24576`), et **VU-mètre crête/clip** pipeliné.
   - **InfoFrames & synchro :** **AVI Auto Game Mode & Underscan** (`PB1=0x12`, `PB3=0x88/0x84`, `PB5=0x30`, `PB2` explicite `BT.601`/`BT.709`), **SPD `0x83`** (`OpenCube` / `OpenCubeHDMI` / `Game`), **HDMI 2.1 ALLM `0x81`** (avec sortie explicite), **GCP `0x03` `AVMUTE`**, polarité CVT-RB `+H/-V` en 1440p et mode DVI (0 Data Island).
 - **OSD 2 pages, Flash, UART & Auto-test sans soudure (`src/menu.v`, `src/menu_view.v`, `src/pad.v`, `src/flash_cfg.v`, `src/uart_bridge.v`, `src/gc_synth.v`) :**
-  - Superposition translucide **2 pages / 14 lignes** tenant dans le même unique couple BSRAM `menu_text` + `menu_font` (`DELAY = 39`) :
+  - Superposition translucide **2 pages / 14 lignes** tenant dans le même unique couple BSRAM `menu_text` + `menu_font` (`DELAY = 67`) :
     - **Page 1 :** `SCREEN`, `ASPECT`, `EDGES`, `SCAN`, `MASK`, `DEINT`, `RANGE`, `HDMI`, `TEST`, `OK`.
-    - **Page 2 :** `PRESET` (`CUSTOM` / `HD PURE` / `HD CRISP` / `CRT PVM` / `CRT TV` / `CRT BVM` / `GBP LCD`), `COLOR`, `ZOOM`, `MATRIX`, `AUDIO`, `GAIN`, `I2S`, `AUTO PROF`, `SAVE`, `DEFAULTS`.
+    - **Page 2 :** `PRESET` (`CUSTOM` / `HD PURE` / `HD ULTRA` / `CRT PVM` / `CRT TV` / `CRT BVM` / `GBP LCD`), `COLOR`, `ZOOM`, `MATRIX`, `AUDIO`, `GAIN`, `I2S`, `AUTO PROF`, `SAVE`, `DEFAULTS`.
     - Télémétrie `LOCK`/`PAD`/`AUD:48/32/NO` + bargraphes VU stéréo, **toast de changement de mode 2 s** (armé après le premier verrouillage), 3 **profils auto** (`480p/576p`, `480i/576i`, `240p/288p`), CDC atomique figé via `prev_cfg`, retour auto 15 s et masquage auto 30 s.
   - **Joybus sans conflit :** ouverture/fermeture **`L+R+X+Y` 1 s** et raccourcis **`L+R+X+Y+D-pad`** (sans conflit Melee / F-Zero GX / Swiss IGR `L+R+Z`), changement de page **`L`/`R`/`Z`**, auto-calibration stick **`0x41` Origin**, tolérance `±25 %`, rejet glitch EMI 4 échantillons, watchdog déconnexion, et reset usine **`S2` au boot / `L+R+X+Y+Start` 3 s**.
   - **Flash SPI NOR 8 Mo (`flash_cfg.v`) :** double secteur ping-pong 4 Ko (`0x7FE000` / `0x7FF000`), journal append-only 16 o (magic `0xC5`, `{ver, gen}`, payload 80 bits, CRC-16-CCITT, sentinel `0x5A`), arrêt immédiat sur `0xFF` au boot (`< 20 µs` si vide/débranchée).
@@ -70,19 +75,19 @@ Les mods HDMI libres habituels sortent l'image de la console telle quelle, jusqu
 
 ### Chiffres vérifiés
 
-**Gowin EDA V1.9.11.03 Education (`GW5A-LV25MG121NC1/I0`, contrainte `cube.sdc` à `178,017 MHz`) :**
+**Gowin EDA V1.9.11.03 Education (`GW5A-LV25MG121NC1/I0`, contrainte `cube.sdc` à `178,017 MHz`, Vague I `PIC_DELAY = 67`) :**
 
 | Mesure | Rev A | Rev B |
 |---|---|---|
-| **Fréquence max `clk`** *(cible `178,017 MHz`)* | **`178,751 MHz`** (`TNS = 0.000`) | **`179,121 MHz`** (`TNS = 0.000`) |
-| **Fréquence max `clk54`** *(cible `53,999 MHz`)* | **`109,182 MHz`** | **`108,236 MHz`** |
+| **Fréquence max `clk`** *(cible `178,017 MHz`)* | **`178,055 MHz`** (`TNS = 0.000`) | **`178,124 MHz`** (`TNS = 0.000`) |
+| **Fréquence max `clk54`** *(cible `53,999 MHz`)* | **`80,074 MHz`** | **`81,541 MHz`** |
 | **Violations timing (Setup / Hold)** | **`0`** (`TNS = 0.000`) | **`0`** (`TNS = 0.000`) |
-| **Consommation totale** | **`303,504 mW`** | **`303,528 mW`** |
-| **BSRAM** *(blocs 18 Kb)* | **`29 / 56` (`52 %`)** (`24 SDPB + 5 pROM`, `gowin_add_SDPB = 0`) | **`29 / 56` (`52 %`)** (`24 SDPB + 5 pROM`, `gowin_add_SDPB = 0`) |
-| **DSP** | **`8,5 / 28` (`31 %`)** | **`8,5 / 28` (`31 %`)** |
-| **Logique / Registres** | `8 049 / 23 040` (`35 %`) · `8 330 / 23 280` (`36 %`) · `RAM16 = 0` | `8 140 / 23 040` (`36 %`) · `8 313 / 23 280` (`36 %`) · `RAM16 = 2` |
+| **Consommation totale** | **`483,642 mW`** | **`483,500 mW`** |
+| **BSRAM** *(blocs 18 Kb)* | **`53 / 56` (`95 %`)** (`39 SDPB + 2 pROM + 12 pROMX9`) | **`53 / 56` (`95 %`)** (`39 SDPB + 2 pROM + 12 pROMX9`) |
+| **DSP** | **`20,5 / 28` (`74 %`)** | **`20,5 / 28` (`74 %`)** |
+| **Logique / Registres** | `13 089 / 23 040` (`57 %`) · `12 898 / 23 280` (`56 %`) · `RAM16 = 0` | `13 347 / 23 040` (`58 %`) · `11 929 / 23 280` (`52 %`) · `RAM16 = 35` |
 
-**Suite de simulation Docker (`tools/test.sh`, `1 162` `ok`, `0` `BAD`) :**
+**Suite de simulation Docker (`tools/test.sh` + `prim_sim.v`, `1 222` `ok`, `0` `BAD`) :**
 
 - **Mire HDMI, Auto Game Mode & SPD** (`bench`) : OK (`PB1=0x12`, `PB3=0x88`, `PB5=0x30`, SPD `0x83`).
 - **OSD 2 pages, Joybus & toast HUD** (`bench_menu`) : **46/46 vérifications OK**.
@@ -95,6 +100,8 @@ Les mods HDMI libres habituels sortent l'image de la console telle quelle, jusqu
 - **Tests Wave F** (`240p262` 720p/1440p, `SLOT`/`SHADOW`, `PLUGE` 720p/TV, `DVI`, I2S `1-BCLK`, bascule `48↔32 kHz`) : **147/147 vérifications OK**.
 - **Tests Wave G** (`BT.709`, `RGB 3PX`, `LCD GRID`, `color_lut` 1/5/7, zoom `INT`/`CROP640`/`GBP`) : **162/162 vérifications OK**.
 - **Tests Wave H Audio Pro** (`SWAP`, `MONO`, `MUTE`, `+6 dB`, `-6 dB`) : **80/80 vérifications OK**.
+- **Tests Wave I Ultra-Smooth & LUT 3D** (`ULTRA`, `fxaa_lite`, LUT 3D 12 bits `VIVID`, `INT 2X` 40 lignes sans rebouclage) : **55/55 vérifications OK**.
+- **Validation multi-jeux réelle** (`test/check.py --real` sur 12 jeux en `480p`/`480i`/`576p`/`576i` × `720p`/`1080p`/`1440p`) : **[12/12 PASS (`207/207` vérifications OK)](docs/COMPATIBILITY.md)**.
 - **Modèles Gowin** (`prim_sim.v`) : `bench_pll`, `bench_pll_cube` (`148,37 / 178,00 / 148,37 MHz`), `bench_top` (`3000/3000`), `bench_top_cube` (`3000/3000` en 1080p et en 1440p), et élaboration GW5A de `top_selftest` (`ok` avec `-s GSR -s top_selftest`).
 
 L'horloge de l'écran est tirée des 54 MHz de la console (`× 250 / 91` en 720p/1080p, `× 300 / 91` en 1440p) : en 480p et 480i les deux images durent exactement pareil, sans image sautée et avec moins de 1 ms de retard. Pour les autres modes, la bordure invisible s'ajuste légèrement :
@@ -117,7 +124,7 @@ La fiche de la puce permet jusqu'à 2,0 Gbit/s par paire de sortie.
 |---|---|---|
 | 1280×720 | ~0,74 Gbit/s | implémenté & validé en simulation + Gowin |
 | 1920×1080 | 1,49 Gbit/s | implémenté & validé en simulation + Gowin |
-| 1920×1440 (4:3) | ~1,78 Gbit/s | implémenté & validé en simulation + Gowin (`189,5 / 182,9 MHz` vs `178,0 MHz`) |
+| 1920×1440 (4:3) | ~1,78 Gbit/s | implémenté & validé en simulation + Gowin (`178,055 / 178,124 MHz` vs `178,017 MHz`, `TNS = 0.000`) |
 | 2560×1440 | ~2,42 Gbit/s | impossible sans puce HDMI externe (ex. MS7210) |
 
 ## Matériel pour l'essai

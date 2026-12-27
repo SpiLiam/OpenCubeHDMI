@@ -48,7 +48,7 @@ module cube #(
 );
     // ------------------------------------------------------------ console input (clk54)
     wire        write, started, pal, fast, interlaced, lower, mode_tog54, short_240p;
-    wire [4:0]  write_row;
+    wire [5:0]  write_row;
     wire [9:0]  write_column;
     wire [15:0] write_point;
     cube_port port (clk54, data, csel, write, write_row, write_column, write_point, started,
@@ -227,7 +227,17 @@ module cube #(
     );
 
     // ------------------------------------------------------------ enlarge & translucent GameCube OSD (clk)
-    localparam PIC_DELAY = 39;
+    wire        pf_write, pf_started;
+    wire [5:0]  pf_row;
+    wire [9:0]  pf_col;
+    wire [15:0] pf_point;
+    pre_filter u_pre (
+        clk54, menu_reset, (edge54 >= 2'd2), fast, pal,
+        write, write_row, write_column, write_point, started,
+        pf_write, pf_row, pf_col, pf_point, pf_started
+    );
+
+    localparam PIC_DELAY = 67;
     wire [11:0] x, x_ext;
     wire [10:0] y, y_ext;
     wire        even, odd;
@@ -236,7 +246,7 @@ module cube #(
     wire [1:0]  menu_kind;
     reg         settle_pulse;
     enlarge #(.PICTURE_DELAY(PIC_DELAY)) enlarge (
-        clk54, write, write_row, write_column, write_point,
+        clk54, pf_write, pf_row, pf_col, pf_point,
         clk, shown, wide_c, edge_c, scan_c, mask_c, deint_c, tv_c, bt709_c, color_c, zoom_c, pat_c,
         pal_c, fast_c, interlaced_c, lower_c,
         res_in, h_active, v_total, settle_pulse, x_ext, y_ext, even, odd, pic_rgb
@@ -286,7 +296,7 @@ module cube #(
         x_sync       <= x_ext;
         y_sync       <= y_ext;
         even_sync    <= even;
-        arrive       <= {arrive[1:0], started};
+        arrive       <= {arrive[1:0], pf_started};
         arrived      <= arrive[2] != arrive[1];
         lower_in     <= {lower_in[0], lower_c};
         kind_in0     <= {short_240p_c, pal_c, !fast_c && !interlaced_c};

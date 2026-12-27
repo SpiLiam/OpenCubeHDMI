@@ -50,11 +50,13 @@ BANK0_RIGHT = {
     # PRESET 0..6 (cols 14..23 of rows 1..7, zero overlap with LEFT_TEXT cols 0..13!)
     1:  "< CUSTOM >",
     2:  "< HD PURE>",
-    3:  "<HD CRISP>",
+    3:  "<HD ULTRA>",
     4:  "< CRT PVM>",
     5:  "< CRT TV >",
     6:  "< CRT BVM>",
     7:  "< GBP LCD>",
+    # EDGES 3 (ULTRA)
+    8:  "< ULTRA  >",
     # MASK 4..5 (spare confirm rows)
     17: "< RGB 3PX>",
     18: "< LCD GRD>",

@@ -194,7 +194,7 @@ module menu #(
             preset_r <= p;
             case (p)
                 3'd1: begin edge_r <= 2'd0; scan_r <= 2'd0; mask_r <= 3'd0; deint_r <= 1'b1; tv_r <= 1'b0; bt709_r <= 1'b0; color_r <= 3'd0; zoom_r <= 3'd0; end // HD PURE
-                3'd2: begin edge_r <= 2'd2; scan_r <= 2'd0; mask_r <= 3'd0; deint_r <= 1'b1; tv_r <= 1'b0; bt709_r <= 1'b0; color_r <= 3'd6; zoom_r <= 3'd0; end // HD CRISP
+                3'd2: begin edge_r <= 2'd3; scan_r <= 2'd0; mask_r <= 3'd0; deint_r <= 1'b1; tv_r <= 1'b0; bt709_r <= 1'b0; color_r <= 3'd6; zoom_r <= 3'd0; end // HD ULTRA
                 3'd3: begin edge_r <= 2'd2; scan_r <= 2'd2; mask_r <= 3'd1; deint_r <= 1'b1; tv_r <= 1'b0; bt709_r <= 1'b0; color_r <= 3'd1; zoom_r <= 3'd0; end // CRT PVM
                 3'd4: begin edge_r <= 2'd1; scan_r <= 2'd1; mask_r <= 3'd2; deint_r <= 1'b1; tv_r <= 1'b0; bt709_r <= 1'b0; color_r <= 3'd3; zoom_r <= 3'd0; end // CRT TV
                 3'd5: begin edge_r <= 2'd0; scan_r <= 2'd3; mask_r <= 3'd4; deint_r <= 1'b1; tv_r <= 1'b0; bt709_r <= 1'b0; color_r <= 3'd1; zoom_r <= 3'd0; end // CRT BVM
@@ -351,7 +351,7 @@ module menu #(
                 case (uart_cmd_id)
                     "r": if (uart_cmd_val <= 4'd2) begin res_r <= uart_cmd_val[1:0]; offered_r <= uart_cmd_val[1:0]; end
                     "w": wide_r      <= uart_cmd_val[0];
-                    "e": if (uart_cmd_val <= 4'd2) begin edge_r   <= uart_cmd_val[1:0]; preset_r <= 3'd0; end
+                    "e": if (uart_cmd_val <= 4'd3) begin edge_r   <= uart_cmd_val[1:0]; preset_r <= 3'd0; end
                     "k": if (uart_cmd_val <= 4'd3) begin scan_r   <= uart_cmd_val[1:0]; preset_r <= 3'd0; end
                     "m": if (uart_cmd_val <= 4'd5) begin mask_r   <= uart_cmd_val[2:0]; preset_r <= 3'd0; end
                     "d": begin deint_r <= uart_cmd_val[0]; preset_r <= 3'd0; end
@@ -389,7 +389,7 @@ module menu #(
                 inact_sec <= 5'd0;
                 // Quick GameCube-safe hotkeys while OSD is closed: L+R+X+Y + D-pad
                 if (combo && press[LEFT])       begin wide_r <= !wide_r; combo_time <= 26'd0; combo_used <= 1'b1; trigger_toast; end
-                else if (combo && press[RIGHT]) begin edge_r <= edge_r == 2'd2 ? 2'd0 : edge_r + 2'd1; preset_r <= 3'd0; combo_time <= 26'd0; combo_used <= 1'b1; trigger_toast; end
+                else if (combo && press[RIGHT]) begin edge_r <= edge_r + 2'd1; preset_r <= 3'd0; combo_time <= 26'd0; combo_used <= 1'b1; trigger_toast; end
                 else if (combo && press[DOWN])  begin scan_r <= scan_r + 2'd1; preset_r <= 3'd0; combo_time <= 26'd0; combo_used <= 1'b1; trigger_toast; end
                 else if (combo && press[UP])    begin mask_r <= mask_r == 3'd5 ? 3'd0 : mask_r + 3'd1; preset_r <= 3'd0; combo_time <= 26'd0; combo_used <= 1'b1; trigger_toast; end
                 else if (combo_done || next)    begin open_r <= 1'b1; page_r <= 1'b0; line_r <= 4'd0; offered_r <= res_r; toast_r <= 1'b0; flash_saved_r <= 1'b0; combo_used <= 1'b1; end
@@ -414,8 +414,8 @@ module menu #(
                     end
                     4'd1: if (press[RIGHT] || press[LEFT] || press[YES] || change) begin wide_r <= !wide_r; flash_saved_r <= 1'b0; end
                     4'd2: begin // EDGES
-                        if (press[RIGHT] || press[YES] || change) begin edge_r <= edge_r == 2'd2 ? 2'd0 : edge_r + 2'd1; preset_r <= 3'd0; flash_saved_r <= 1'b0; end
-                        else if (press[LEFT])                     begin edge_r <= edge_r == 2'd0 ? 2'd2 : edge_r - 2'd1; preset_r <= 3'd0; flash_saved_r <= 1'b0; end
+                        if (press[RIGHT] || press[YES] || change) begin edge_r <= edge_r + 2'd1; preset_r <= 3'd0; flash_saved_r <= 1'b0; end
+                        else if (press[LEFT])                     begin edge_r <= edge_r - 2'd1; preset_r <= 3'd0; flash_saved_r <= 1'b0; end
                     end
                     4'd3: begin // SCAN
                         if (press[RIGHT] || press[YES] || change) begin scan_r <= scan_r + 2'd1; preset_r <= 3'd0; flash_saved_r <= 1'b0; end

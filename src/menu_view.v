@@ -154,7 +154,7 @@ module menu_view #(
                     4'd1:  right_text <= mode_row;
                     4'd2:  begin right_text <= 6'd40 + {4'd0, offered_in}; if (line_in == 4'd0) row_kind3 <= 2'd2; end
                     4'd3:  begin right_text <= 6'd43 + {5'd0, wide_in};    if (line_in == 4'd1) row_kind3 <= 2'd2; end
-                    4'd4:  begin right_text <= 6'd45 + {4'd0, edge_in};    if (line_in == 4'd2) row_kind3 <= 2'd2; end
+                    4'd4:  begin right_text <= (edge_in == 2'd3) ? 6'd8 : (6'd45 + {4'd0, edge_in}); if (line_in == 4'd2) row_kind3 <= 2'd2; end
                     4'd5:  begin right_text <= 6'd48 + {4'd0, scan_in};    if (line_in == 4'd3) row_kind3 <= 2'd2; end
                     4'd6:  begin right_text <= mask_row;                   if (line_in == 4'd4) row_kind3 <= 2'd2; end
                     4'd7:  begin right_text <= 6'd56 + {5'd0, deint_in};   if (line_in == 4'd5) row_kind3 <= 2'd2; end

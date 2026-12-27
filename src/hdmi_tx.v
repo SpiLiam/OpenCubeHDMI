@@ -72,7 +72,7 @@ module hdmi_tx #(
     reg        rst_aud   /* synthesis syn_preserve = 1 */;
     // Defer restart if currently inside a Data Island or video guard/preamble so packets/guards never tear.
     reg        restart_pend;
-    reg [5:0]  restart_delay;
+    reg [6:0]  restart_delay;
     reg        do_restart_r   /* synthesis syn_preserve = 1 */ = 1'b0;
     reg        do_restart_ext /* synthesis syn_preserve = 1 */ = 1'b0;
     wire       in_island_zone = island_pre || island_guard || island;
@@ -135,16 +135,16 @@ module hdmi_tx #(
         do_restart_ext <= restart_fire;
         if (reset) begin
             restart_pend   <= 1'b0;
-            restart_delay  <= 6'd0;
+            restart_delay  <= 7'd0;
             do_restart_r   <= 1'b0;
             do_restart_ext <= 1'b0;
         end else if (do_restart_r) begin
-            restart_delay <= 6'd0;
+            restart_delay <= 7'd0;
         end else if (restart_fire) begin
             restart_pend  <= 1'b0;
         end else if (restart_r || restart_pend) begin
             restart_pend  <= 1'b1;
-            if (even_pos && !(&restart_delay)) restart_delay <= restart_delay + 6'd1;
+            if (even_pos && !(&restart_delay)) restart_delay <= restart_delay + 7'd1;
         end
         rst_tx     <= reset || restart_fire || do_restart_r;
         rst_tx_i   <= reset || restart_fire || do_restart_r;
@@ -190,7 +190,7 @@ module hdmi_tx #(
         if (rst_pos) begin
             x <= 12'd0; y <= 11'd0; y_cmp <= 11'd0; y_pkt <= 11'd0;
         end else if (do_restart_r) begin
-            x <= {6'd0, restart_delay}; y <= v_last; y_cmp <= v_last; y_pkt <= v_last;
+            x <= {5'd0, restart_delay}; y <= v_last; y_cmp <= v_last; y_pkt <= v_last;
             last_x <= 1'b0; last_x_cmp <= 1'b0; last_x_pkt <= 1'b0;
         end else if (even_pos) begin
             if (last_x) begin
@@ -204,7 +204,7 @@ module hdmi_tx #(
         if (rst_ext) begin
             x_ext <= 12'd0; y_ext <= 11'd0;
         end else if (do_restart_ext) begin
-            x_ext <= {6'd0, restart_delay}; y_ext <= v_last_ext;
+            x_ext <= {5'd0, restart_delay}; y_ext <= v_last_ext;
             last_x_ext <= 1'b0;
         end else if (even_ext) begin
             if (last_x_ext) begin
@@ -401,7 +401,7 @@ module hdmi_tx #(
     reg [7:0] avi_sum;
     reg [5:0] acr_cnt;
     reg [6:0] line_no_aud;
-    reg       allm_prev, avmute_prev;
+    reg       allm_prev, avmute_prev, y_is_0, y_is_4, allm_fall, avmute_fall;
     reg [1:0] allm_clr, avmute_clr;
     reg       want_avi_hit, want_snd_hit, want_spd_hit, want_allm_hit, want_gcp_hit;
     reg       want_clock, want_avi, want_sound, want_spd, want_allm, want_gcp;
@@ -434,13 +434,17 @@ module hdmi_tx #(
         // HDMI 1.4b Auto Game Mode & Underscan: PB1=0x12 (S=10), PB3=0x88/0x84 (ITC=1, Q=10/01), PB5=0x30 (CN=11).
         avi_sum       <= 8'h00 - (8'h82 + 8'h02 + 8'h0d + 8'h12 + (tv_range_t ? 8'h84 : 8'h88) + 8'h30) - shape_t - code_t;
         line_new      <= p_start && odd_pkt;
+        y_is_0        <= y_pkt == 11'd0;
+        y_is_4        <= y_pkt == 11'd4;
         want_avi_hit  <= y_pkt == 11'd1;
         want_snd_hit  <= y_pkt == 11'd2;
         want_spd_hit  <= y_pkt == 11'd3;
-        want_allm_hit <= (y_pkt == 11'd4) && (allm_t || allm_clr != 2'd0);
-        want_gcp_hit  <= (y_pkt == 11'd0) && (avmute_t || avmute_clr != 2'd0);
+        want_allm_hit <= y_is_4 && (allm_t || allm_clr != 2'd0);
+        want_gcp_hit  <= y_is_0 && (avmute_t || avmute_clr != 2'd0);
         allm_prev     <= allm_t;
         avmute_prev   <= avmute_t;
+        allm_fall     <= allm_prev && !allm_t;
+        avmute_fall   <= avmute_prev && !avmute_t;
         // Exact 1000 Hz ACR rate at ALL resolutions & sample rates, plus >=585 Hz silent fallback.
         if (strobe_r) begin
             line_no_aud <= 7'd0;
@@ -450,10 +454,10 @@ module hdmi_tx #(
             if (line_no_aud == 7'd63) begin line_no_aud <= 7'd0; want_clock <= 1'b1; end
             else line_no_aud <= line_no_aud + 7'd1;
         end
-        if (allm_prev && !allm_t) allm_clr <= 2'd2;
-        else if (line_new && (y_pkt == 11'd4) && allm_clr != 2'd0) allm_clr <= allm_clr - 2'd1;
-        if (avmute_prev && !avmute_t) avmute_clr <= 2'd2;
-        else if (line_new && (y_pkt == 11'd0) && avmute_clr != 2'd0) avmute_clr <= avmute_clr - 2'd1;
+        if (allm_fall) allm_clr <= 2'd2;
+        else if (line_new && y_is_4 && allm_clr != 2'd0) allm_clr <= allm_clr - 2'd1;
+        if (avmute_fall) avmute_clr <= 2'd2;
+        else if (line_new && y_is_0 && avmute_clr != 2'd0) avmute_clr <= avmute_clr - 2'd1;
         if (line_new && want_avi_hit)  want_avi   <= 1'b1;
         if (line_new && want_snd_hit)  want_sound <= 1'b1;
         if (line_new && want_spd_hit)  want_spd   <= 1'b1;
@@ -491,6 +495,7 @@ module hdmi_tx #(
         if (reset) begin
             {want_clock, want_avi, want_sound, want_spd, want_allm, want_gcp} <= 6'd0;
             allm_clr <= 2'd0; avmute_clr <= 2'd0; allm_prev <= 1'b0; avmute_prev <= 1'b0;
+            y_is_0 <= 1'b0; y_is_4 <= 1'b0; allm_fall <= 1'b0; avmute_fall <= 1'b0;
             acr_cnt <= 6'd0; line_no_aud <= 7'd0;
         end
 
@@ -588,9 +593,13 @@ module hdmi_tx #(
     localparam WAIT = PICTURE_DELAY - 3;
     // plain registers: the Gowin tool would otherwise make slower shift memories of these and of the ones in tmds_lane
     reg [14:0] line_up [0:WAIT] /* synthesis syn_srlstyle = "registers" */;
-    integer i;
     always @* line_up[0] = {kind, w2, w1, w0};
-    always @(posedge clk) for (i = 0; i < WAIT; i = i + 1) line_up[i + 1] <= line_up[i];
+    genvar lu_i;
+    generate
+        for (lu_i = 0; lu_i < WAIT; lu_i = lu_i + 1) begin : lu_stg
+            always @(posedge clk) line_up[lu_i + 1] <= line_up[lu_i];
+        end
+    endgenerate
     wire [14:0] now = line_up[WAIT];
 
     // The words reach the last step of a lane 6 clocks after rgb.

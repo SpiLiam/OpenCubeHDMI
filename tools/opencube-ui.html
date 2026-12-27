@@ -59,7 +59,7 @@
     <div style="font-size:12px;color:var(--mu);text-transform:uppercase;margin-bottom:8px">1-Click Style Presets</div>
     <div class="row">
       <button onclick="applyPreset(1)">HD PURE</button>
-      <button onclick="applyPreset(2)">HD CRISP</button>
+      <button onclick="applyPreset(2)">HD ULTRA</button>
       <button onclick="applyPreset(3)">CRT PVM</button>
       <button onclick="applyPreset(4)">CRT TV</button>
       <button onclick="applyPreset(5)">CRT BVM</button>
@@ -82,7 +82,7 @@
 const ITEMS = [
   ['r', 'Resolution', ['720p', '1080p', '1440p']],
   ['w', 'Aspect', ['4:3', '16:9']],
-  ['e', 'Edges', ['SHARP', 'SMOOTH', 'CRISP']],
+  ['e', 'Edges', ['SHARP', 'SMOOTH', 'CRISP', 'ULTRA']],
   ['k', 'Scanlines', ['OFF', 'LOW', 'MED', 'HIGH']],
   ['m', 'CRT Mask', ['OFF', 'GRILLE', 'SLOT', 'SHADOW', 'RGB 3PX', 'LCD GRID']],
   ['d', 'Deinterlace', ['BOB', 'ELA']],
@@ -97,7 +97,7 @@ const ITEMS = [
   ['i', 'Audio I2S', ['GC 0-BCLK', 'Philips 1-BCLK']],
   ['f', 'Auto Profiles', ['OFF', 'ON']],
 ];
-const PRESETS = ['CUSTOM', 'HD PURE', 'HD CRISP', 'CRT PVM', 'CRT TV', 'CRT BVM', 'GBP LCD'];
+const PRESETS = ['CUSTOM', 'HD PURE', 'HD ULTRA', 'CRT PVM', 'CRT TV', 'CRT BVM', 'GBP LCD'];
 async function applyPreset(n) { await send(`q${n}`); setTimeout(() => send('?'), 120); }
 const MODES = ['240p60', '480i60', '480p60', 'NO SIG', '288p50', '576i50', '576p50', 'NO SIG'];
 const KEY_MAP = {R:'r',W:'w',E:'e',S:'k',M:'m',D:'d',T:'v',B:'b',C:'c',Z:'z',H:'h',P:'p',A:'a',G:'g',I:'i',F:'f'};

@@ -34,11 +34,11 @@ if grep -q BAD uart.txt; then echo "BAD  uart checks"; exit 1; fi
 
 mkdir -p /tmp/c && cd /tmp/c
 verilator --binary --timing -O3 -CFLAGS -O2 -Wno-fatal -Wno-WIDTH -Wno-TIMESCALEMOD -j 4 -o bench --top-module bench_cube /work/test/bench_cube.v \
-    /work/src/cube.v /work/src/cube_port.v /work/src/cube_sound.v /work/src/line_buf.v /work/src/enlarge.v /work/src/color_lut.v /work/src/formats.v \
+    /work/src/cube.v /work/src/cube_port.v /work/src/pre_filter.v /work/src/cube_sound.v /work/src/line_buf.v /work/src/enlarge.v /work/src/fxaa_lite.v /work/src/color_lut3d.v /work/src/formats.v \
     /work/src/menu.v /work/src/pad.v /work/src/menu_view.v /work/src/menu_text.v /work/src/flash_cfg.v /work/src/uart_bridge.v /work/src/hdmi_tx.v > verilator.log 2>&1 || { tail -20 verilator.log; exit 1; }
 
 verilator --binary --timing -O3 -CFLAGS -O2 -Wno-fatal -Wno-WIDTH -Wno-TIMESCALEMOD -j 4 -o bench_synth --top-module bench_synth /work/test/bench_synth.v \
-    /work/src/gc_synth.v /work/src/cube.v /work/src/cube_port.v /work/src/cube_sound.v /work/src/line_buf.v /work/src/enlarge.v /work/src/color_lut.v /work/src/formats.v \
+    /work/src/gc_synth.v /work/src/cube.v /work/src/cube_port.v /work/src/pre_filter.v /work/src/cube_sound.v /work/src/line_buf.v /work/src/enlarge.v /work/src/fxaa_lite.v /work/src/color_lut3d.v /work/src/formats.v \
     /work/src/menu.v /work/src/pad.v /work/src/menu_view.v /work/src/menu_text.v /work/src/flash_cfg.v /work/src/uart_bridge.v /work/src/hdmi_tx.v > verilator_synth.log 2>&1 || { tail -20 verilator_synth.log; exit 1; }
 ./obj_dir/bench_synth | grep -v finish | tee synth.txt
 if grep -q BAD synth.txt; then echo "BAD  synth checks"; exit 1; fi
@@ -217,14 +217,24 @@ cat /tmp/c/9_*.txt
 if grep -q BAD /tmp/c/9_*.txt; then echo "BAD  Wave H tests"; exit 1; fi
 echo "ALL WAVE H AUDIO CHECKS PASSED ($(grep -c '^ok' /tmp/c/9_*.txt | awk -F: '{s+=$2} END{print s}') checks)"
 
+echo "--- Wave I Ultra-Smooth & 3D LUT tests"
+rm -f /tmp/c/10_*.txt
+(waved 1080p_ultra       480p 1080p "+ultra"          "--ultra"         > /tmp/c/10_ultra.txt       2>&1; true) &
+(waved 1080p_ultra_vivid 480p 1080p "+ultra +color=6" "--ultra --color=6" > /tmp/c/10_ultra_vivid.txt 2>&1; true) &
+(waved 1080p_int2x_wi    480p 1080p "+zoom=1"         "--zoom=1"        > /tmp/c/10_int2x_wi.txt    2>&1; true) &
+wait
+cat /tmp/c/10_*.txt
+if grep -q BAD /tmp/c/10_*.txt; then echo "BAD  Wave I tests"; exit 1; fi
+echo "ALL WAVE I CHECKS PASSED ($(grep -c '^ok' /tmp/c/10_*.txt | awk -F: '{s+=$2} END{print s}') checks)"
+
 maker=/gowin/simlib/gw5a/prim_sim.v
 if [ -f "$maker" ]; then
     cd /tmp
     iverilog -g2012 -s bench_pll -o bench_pll /work/test/bench_pll.v /work/src/pll.v "$maker" 2>/dev/null && vvp bench_pll | grep -v finish
     iverilog -g2012 -s bench_pll_cube -o bench_pll_cube /work/test/bench_pll_cube.v /work/src/pll_cube.v "$maker" 2>/dev/null && vvp bench_pll_cube | grep -v finish
     iverilog -g2012 -s bench_top -o bench_top /work/test/bench_top.v /work/src/top.v /work/src/pair.v /work/src/formats.v /work/src/hdmi_tx.v /work/src/pattern.v "$maker" 2>/dev/null && vvp bench_top | grep -v finish
-    iverilog -g2012 -s bench_top_cube -o bench_top_cube /work/test/bench_top_cube.v /work/src/top_cube.v /work/src/pair.v /work/src/cube.v /work/src/cube_port.v /work/src/cube_sound.v /work/src/line_buf.v /work/src/enlarge.v /work/src/color_lut.v /work/src/formats.v /work/src/menu.v /work/src/menu_view.v /work/src/menu_text.v /work/src/pad.v /work/src/flash_cfg.v /work/src/uart_bridge.v /work/src/hdmi_tx.v "$maker" 2>/dev/null && vvp bench_top_cube | grep -v finish
-    iverilog -g2012 -s GSR -s top_selftest -o top_selftest.vvp /work/src/top_selftest.v /work/src/pll_self.v /work/src/pll_cube.v /work/src/gc_synth.v /work/src/pair.v /work/src/cube.v /work/src/cube_port.v /work/src/cube_sound.v /work/src/line_buf.v /work/src/enlarge.v /work/src/color_lut.v /work/src/formats.v /work/src/menu.v /work/src/menu_view.v /work/src/menu_text.v /work/src/pad.v /work/src/flash_cfg.v /work/src/uart_bridge.v /work/src/hdmi_tx.v "$maker" 2>/dev/null && echo "ok   top_selftest elaborates cleanly with GW5A prim_sim"
+    iverilog -g2012 -s bench_top_cube -o bench_top_cube /work/test/bench_top_cube.v /work/src/top_cube.v /work/src/pair.v /work/src/cube.v /work/src/cube_port.v /work/src/pre_filter.v /work/src/cube_sound.v /work/src/line_buf.v /work/src/enlarge.v /work/src/fxaa_lite.v /work/src/color_lut3d.v /work/src/formats.v /work/src/menu.v /work/src/menu_view.v /work/src/menu_text.v /work/src/pad.v /work/src/flash_cfg.v /work/src/uart_bridge.v /work/src/hdmi_tx.v "$maker" 2>/dev/null && vvp bench_top_cube | grep -v finish
+    iverilog -g2012 -s GSR -s top_selftest -o top_selftest.vvp /work/src/top_selftest.v /work/src/pll_self.v /work/src/pll_cube.v /work/src/gc_synth.v /work/src/pair.v /work/src/cube.v /work/src/cube_port.v /work/src/pre_filter.v /work/src/cube_sound.v /work/src/line_buf.v /work/src/enlarge.v /work/src/fxaa_lite.v /work/src/color_lut3d.v /work/src/formats.v /work/src/menu.v /work/src/menu_view.v /work/src/menu_text.v /work/src/pad.v /work/src/flash_cfg.v /work/src/uart_bridge.v /work/src/hdmi_tx.v "$maker" 2>/dev/null && echo "ok   top_selftest elaborates cleanly with GW5A prim_sim"
 else
     echo "skipped: the whole design with the maker's models (set GOWIN_IDE)"
 fi

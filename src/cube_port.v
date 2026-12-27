@@ -19,10 +19,10 @@ module cube_port #(
     input  wire [7:0]  data,
     input  wire        csel,
     output reg         write,
-    output reg  [4:0]  write_row,       // the row, modulo 32
+    output reg  [5:0]  write_row,       // the row, modulo 40 (matches 40-row line_buf)
     output reg  [9:0]  write_column,
     output reg  [15:0] write_point,     // brightness, color
-    output reg         started,         // changes once a good picture or field, when its first two rows are in
+    output reg         started,         // changes once a good picture or field, when row 6 is in (fixes INT 2X lead)
     output reg         pal,             // these four are set 18 lines before: 576 or 288 rows, not 480 or 240
     output reg         fast,            // 576 or 480 rows at once
     output reg         interlaced,
@@ -114,6 +114,7 @@ module cube_port #(
     // ------------------------------------------------------------ the rows that count
     // Two points share one blue and one red: a row starts on a blue one.
     reg [9:0] column, row, first_point, first_row;
+    reg [5:0] wr_row40;
     reg       in_row, row_counts, begins;
     always @(posedge clk54) begin
         write       <= 1'b0;
@@ -123,18 +124,22 @@ module cube_port #(
         row         <= line - first_row;
         row_counts  <= row < (pal ? (fast ? 10'd576 : 10'd288) : fast ? 10'd480 : 10'd240);
         if (point) begin
-            if (hs_rise) in_row <= 1'b0;
-            else if (!in_row && begins && point_blue && row_counts) begin
+            if (hs_rise) begin
+                in_row <= 1'b0;
+                if (row_counts)
+                    wr_row40 <= (row == 10'd0) ? 6'd1 : (wr_row40 == 6'd39) ? 6'd0 : (wr_row40 + 6'd1);
+            end else if (!in_row && begins && point_blue && row_counts) begin
                 in_row <= 1'b1; column <= 10'd1;
+                if (row == 10'd0) wr_row40 <= 6'd0;
             end else if (in_row) begin
                 column <= column + 10'd1;
                 if (column == 10'd719) in_row <= 1'b0;
             end
             write        <= good && row_counts && !hs_rise && (in_row || (begins && point_blue));
             write_column <= in_row ? column : 10'd0;
-            write_row    <= row[4:0];
+            write_row    <= (row == 10'd0) ? 6'd0 : wr_row40;
             write_point  <= blank ? 16'h1080 : {point_y, point_c};
         end
-        if (write && good && row == 10'd1 && write_column == 10'd719) started <= !started;
+        if (write && good && row == 10'd6 && write_column == 10'd719) started <= !started;
     end
 endmodule

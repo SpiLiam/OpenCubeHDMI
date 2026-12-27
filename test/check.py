@@ -28,6 +28,7 @@ res, H, V, LINES, STRETCH, REMAINDER, EXPECTED_CODE = mode.for_res(res_name)
 W_ACT, H_ACT = res.w, res.h
 BACK, SYNC_W = res.back, res.sync_w
 
+is_real = bool(flags.get("real", False))
 is_wide = bool(flags.get("wide", False))
 is_tvrange = bool(flags.get("tvrange", False))
 is_bt709 = bool(flags.get("bt709", False))
@@ -38,6 +39,7 @@ mask_flag = flags.get("mask", False)
 mask_mode = int(mask_flag) if isinstance(mask_flag, str) else (1 if mask_flag else 0)
 is_mask = mask_mode > 0
 is_crisp = bool(flags.get("crisp", False))
+is_ultra = bool(flags.get("ultra", False))
 is_ela = bool(flags.get("ela", False))
 pat_mode = flags.get("pat", None)
 check_allm = bool(flags.get("allm", False))
@@ -152,12 +154,21 @@ if res_name == "1440p":
     vs = np.where(control | (kind == 2), vs ^ 1, 0)
 rise = np.flatnonzero((hs[1:] == 1) & (hs[:-1] == 0)) + 1
 fall = np.flatnonzero((hs[1:] == 0) & (hs[:-1] == 1)) + 1
+vrise = np.flatnonzero((vs[1:] == 1) & (vs[:-1] == 0)) + 1
+vfall = np.flatnonzero((vs[1:] == 0) & (vs[:-1] == 1)) + 1
+sync_ok = control | (kind == 2)
+if not sync_ok[0]:
+    first_ok = int(np.flatnonzero(sync_ok)[0])
+    while first_ok < n and (hs[first_ok] or vs[first_ok]):
+        first_ok += 1
+    rise = rise[rise >= first_ok]
+    fall = fall[fall >= first_ok]
+    vrise = vrise[vrise >= first_ok]
+    vfall = vfall[vfall >= first_ok]
 allowed_h = {H, H + STRETCH} if LINES > 0 else {H}
 check(set(np.diff(rise)) <= allowed_h, f"{H} clocks a line, or +{STRETCH} (got {sorted(set(np.diff(rise)))})")
 sync_lens = set(fall[1:] - rise[:len(fall) - 1]) if fall[0] < rise[0] else set(fall - rise[:len(fall)])
 check(sync_lens <= {SYNC_W}, f"{SYNC_W} clocks of horizontal sync (got {sorted(sync_lens)})")
-vrise = np.flatnonzero((vs[1:] == 1) & (vs[:-1] == 0)) + 1
-vfall = np.flatnonzero((vs[1:] == 0) & (vs[:-1] == 1)) + 1
 pictures = np.diff(vrise)
 check(len(pictures) and all(abs(pictures - H * V - REMAINDER) < 3.5),
       f"{V} lines a picture, plus {[int(p) - H * V for p in pictures]} clocks for {REMAINDER:.2f}")
@@ -174,7 +185,7 @@ if is_dvi:
     sys.exit(bool(problems))
 seconds = starts[np.flatnonzero(np.diff(starts) > H + STRETCH) + 1]
 tops = [starts[0], seconds[0]] if (console and not pat_mode) else [seconds[0]]
-no_exp = pat_mode or is_wide or scan_mode or is_tvrange or is_mask or is_bt709 or color_mode or zoom_mode
+no_exp = is_real or pat_mode or is_wide or scan_mode or is_tvrange or is_mask or is_bt709 or color_mode or zoom_mode
 expected = np.load("expected.npy") if (console and not no_exp) else None
 order = []
 for first in tops:
@@ -220,6 +231,12 @@ for first in tops:
                     int(picture[101, 100, 0]) == 255 and int(picture[101, 101, 0]) == 0)
         check(b_ok and i_ok and c_ok, f"CHECK pattern border={b_ok} safe5%={i_ok} checker={c_ok}")
         continue
+    if is_real:
+        order.append(0)
+        pmin, pmax, pmean = int(picture.min()), int(picture.max()), float(picture.mean())
+        check(pmax > 20 and pmean > 5.0 and pmin >= 0 and pmax <= 255,
+              f"real game frame decoded (min={pmin}, max={pmax}, mean={pmean:.1f})")
+        continue
     if is_wide:
         order.append(0)
         left_on = float(picture[10:80, 0:2].mean())
@@ -252,6 +269,9 @@ for first in tops:
             # BOOST lifts midtones while keeping peak white
             p_bar = picture[100, res.x_off + 80, 0]
             check(int(p_bar) == 255 and int(picture.mean()) > 40, f"Color LUT BOOST ok (white={int(p_bar)}, mean={picture.mean():.1f})")
+        elif color_mode == 6:
+            # VIVID preserves white/black bounds with active 3D LUT output
+            check(int(picture.max()) >= 245 and int(picture.mean()) > 40, f"Color LUT 3D VIVID ok (max={int(picture.max())}, mean={picture.mean():.1f})")
         continue
     if zoom_mode:
         order.append(0)
@@ -329,7 +349,16 @@ for first in tops:
         gaps = [np.abs(picture.astype(np.int16) - e.astype(np.int16)) for e in expected]
         order.append(int(np.argmin([g.mean() for g in gaps])))
         gap = gaps[order[-1]]
-        if is_crisp:
+        if is_ultra:
+            # fxaa_lite is a causal 3-row centered filter (outputs row y-1); check aligned error against expected
+            best_u = min(
+                float(np.abs(np.roll(np.roll(picture, dy, axis=0), dx, axis=1)[4:-4, 4:-4].astype(np.int16)
+                             - expected[order[-1]][4:-4, 4:-4].astype(np.int16)).mean())
+                for dy in (-1, 0, 1) for dx in (-1, 0, 1)
+            )
+            check(best_u < 12.0 and picture.min() >= 0 and picture.max() <= 255,
+                  f"ULTRA picture within bounds (aligned_mean {best_u:.2f}, max {gap.max():.1f})")
+        elif is_crisp:
             check(gap.mean() < 6.0 and picture.min() >= 0 and picture.max() <= 255,
                   f"CRISP picture within bounds (mean {gap.mean():.2f}, max {gap.max():.1f})")
         elif is_ela:

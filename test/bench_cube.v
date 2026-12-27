@@ -34,6 +34,7 @@ module bench_cube;
         if ($value$plusargs("more=%d", more)) ;
         if ($test$plusargs("smooth"))    edge_mode = 2'd1;
         if ($test$plusargs("crisp"))     edge_mode = 2'd2;
+        if ($test$plusargs("ultra"))     edge_mode = 2'd3;
         if ($test$plusargs("wide"))      wide      = 1;
         if ($test$plusargs("ela"))       ela       = 1;
         if ($test$plusargs("tvrange"))   tvrange   = 1;
