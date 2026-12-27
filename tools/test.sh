@@ -127,6 +127,27 @@ cat /tmp/c/5_*.txt
 if grep -q BAD /tmp/c/5_*.txt; then echo "BAD  Wave D stress tests"; exit 1; fi
 echo "ALL WAVE D CHECKS PASSED ($(grep -c '^ok' /tmp/c/5_*.txt | awk -F: '{s+=$2} END{print s}') checks)"
 
+echo "--- Wave E hardware fixes & feature tests"
+rm -f /tmp/c/6_*.txt
+wavee_240p262() {
+    local d="/tmp/c/we_240p262"
+    mkdir -p "$d" && cd "$d"
+    echo "--- Wave E: 1080p 240p262 (GBI/Swiss 60.054 Hz)"
+    python3 /work/test/console.py 240p262 1080p
+    /tmp/c/obj_dir/bench +res=1 +size=$(wc -l < port.hex) +frame=$(wc -l < port.hex) +points=2470252 +more=2 | grep -v finish
+    python3 /work/test/check.py 240p262 1080p
+}
+(wavee_240p262                                                              > /tmp/c/6_240p262.txt 2>&1; true) &
+(waved 1080p_aud32k  480p 1080p "+aud32k"        "--aud32k"                 > /tmp/c/6_aud32k.txt 2>&1; true) &
+(waved 1080p_allm    480p 1080p "+allm"          "--allm"                   > /tmp/c/6_allm.txt 2>&1; true) &
+(waved 1080p_mask1   480p 1080p "+mask=1"        "--mask"                   > /tmp/c/6_mask1.txt 2>&1; true) &
+(waved 1080p_pluge   480p 1080p "+res=1 +nosig +pat=3 +points=2475000" "--pat=pluge --nosound" > /tmp/c/6_pluge.txt 2>&1; true) &
+(waved 1080p_check   480p 1080p "+res=1 +nosig +pat=4 +points=2475000" "--pat=check --nosound" > /tmp/c/6_check.txt 2>&1; true) &
+wait
+cat /tmp/c/6_*.txt
+if grep -q BAD /tmp/c/6_*.txt; then echo "BAD  Wave E tests"; exit 1; fi
+echo "ALL WAVE E CHECKS PASSED ($(grep -c '^ok' /tmp/c/6_*.txt | awk -F: '{s+=$2} END{print s}') checks)"
+
 maker=/gowin/simlib/gw5a/prim_sim.v
 if [ -f "$maker" ]; then
     cd /tmp

@@ -49,7 +49,7 @@ module top_cube (
     cube cube (
         clk54, data, csel, bit_clock, side, bit_in,
         pad_wire, board,
-        2'd1, 2'd0, 1'b0, 2'd0, 1'b1, 1'b0, 2'd0,  // default: 1080p, SHARP, 4:3, scan OFF, ELA ON, Full, test OFF
+        2'd1, 2'd0, 1'b0, 2'd0, 2'd0, 1'b1, 1'b0, 2'd0, 3'd0, // 1080p, SHARP, 4:3, scan OFF, mask OFF, ELA ON, Full, GAME, test OFF
         menu_reset,
         clk, reset, !silent_in[1],
         fast_clk, word[0], word[1], word[2], word[3], led

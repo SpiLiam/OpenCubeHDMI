@@ -4,7 +4,7 @@
 `timescale 1fs/1fs
 // The console's port (see console.py) on one side, the wire of the screen on the other, for check.py.
 // Supports +res=0 (720p), +res=1 (1080p), +res=2 (1440p), +smooth, +crisp, +wide, +ela, +tvrange,
-// +scan=N, +pat=N, +change=N, +nosig, +switch720, +audpause.
+// +scan=N, +mask=N, +allm, +dvi, +aud32k, +pat=N, +change=N, +nosig, +switch720, +audpause.
 module bench_cube;
     reg clk54 = 0, clk = 0, reset = 1;
     reg [1:0] res = 2'd1;
@@ -19,8 +19,9 @@ module bench_cube;
     reg [8:0] after [0:2159999];
     reg       changed = 0;
     integer   size = 900900, size_after = 900900, cycles = 0, frame = 900900, points = 2475000, more = 0;
-    reg       wide = 0, ela = 0, tvrange = 0, nosig = 0, switch720 = 0, audpause = 0;
-    reg [1:0] edge_mode = 0, scan = 0, pat = 0;
+    reg       wide = 0, ela = 0, tvrange = 0, nosig = 0, switch720 = 0, audpause = 0, aud32k = 0;
+    reg [1:0] edge_mode = 0, scan = 0, mask = 0, hdmi_mode = 0;
+    reg [2:0] pat = 0;
     reg [1:0] board = 2'b00;
     reg [8:0] now = 0;
     integer at = 811111;
@@ -36,9 +37,13 @@ module bench_cube;
         if ($test$plusargs("wide"))      wide      = 1;
         if ($test$plusargs("ela"))       ela       = 1;
         if ($test$plusargs("tvrange"))   tvrange   = 1;
+        if ($test$plusargs("allm"))      hdmi_mode = 2'd1;
+        if ($test$plusargs("dvi"))       hdmi_mode = 2'd2;
+        if ($test$plusargs("aud32k"))    aud32k    = 1;
         if ($test$plusargs("switch720")) switch720 = 1;
         if ($test$plusargs("audpause"))  audpause  = 1;
         if ($value$plusargs("scan=%d", scan)) ;
+        if ($value$plusargs("mask=%d", mask)) ;
         if ($value$plusargs("pat=%d", pat)) ;
         if ($value$plusargs("change=%d", size_after)) $readmemh("after.hex", after);
     end
@@ -53,12 +58,13 @@ module bench_cube;
         end
     end
 
-    // 48000 samples a second, 32 bits each (with optional 15 ms pause for +audpause)
+    // 48000 samples/s (half-period 325.52 ns) or 32000 samples/s (half-period 488.28 ns)
     reg bit_clock = 0, side = 0, bit_in = 0, aud_paused = 0;
     reg [15:0] l = 1, r = 7;
     integer n = 0, s, f;
     always begin
-        #325520833;
+        if (aud32k) #488281250;
+        else        #325520833;
         if (!aud_paused) bit_clock = !bit_clock;
     end
     always @(negedge bit_clock) begin
@@ -76,7 +82,7 @@ module bench_cube;
     cube #(.SECOND(1000)) dut (
         clk54, now[7:0], now[8], bit_clock, side, bit_in,
         1'b1, board,
-        res, edge_mode, wide, scan, ela, tvrange, pat,
+        res, edge_mode, wide, scan, mask, ela, tvrange, hdmi_mode, pat,
         reset,
         clk, reset, 1'b1,
         fast_clk, t0, t1, t2, t3, shown
@@ -134,18 +140,16 @@ module bench_cube;
 
         if (switch720) begin
             // Live 1080p -> 720p switch via board buttons (same 148.35 MHz clock, no PLL reset):
-            // S1 open -> S2 (1440p) -> S2 (720p) -> 7x S1 (line 7 OK) -> S2 (apply)
+            // S1 open -> S2 (1440p) -> S2 (720p) -> 9x S1 (line 9 OK) -> S2 (apply) -> S2 (confirm)
             press_board(2'b01);
             press_board(2'b10);
             press_board(2'b10);
-            repeat (7) press_board(2'b01);
+            repeat (9) press_board(2'b01);
             press_board(2'b10);
             waited = 0;
             while (dut.res_in != 2'd0 && waited < 100000) begin @(posedge clk); waited = waited + 1; end
             if (dut.res_in != 2'd0) begin $display("BAD  switch720: res_in stayed %0d", dut.res_in); $finish; end
-            // Confirm "keep it?" (S2) before the 15-second auto-revert timer expires!
             press_board(2'b10);
-            // Settle 2 full 720p frames after live resolution switch, then capture 2+ frames.
             repeat (2475000 * 2) @(posedge clk);
             repeat (2475000 * 2 + 220000) begin
                 @(negedge clk);
@@ -159,7 +163,6 @@ module bench_cube;
 
         if (audpause) begin
             for (k = 0; k < max_clocks * 2 + 220000; k = k + 1) begin
-                // Pause bit_clock for ~15 ms (2,225,000 clk cycles @ 148.35 MHz) mid-capture.
                 if (k == 800000)  aud_paused = 1'b1;
                 if (k == 1000000 && !dut.aud_active) saw_pause_inactive = 1'b1;
                 if (k == 3025000) aud_paused = 1'b0;
@@ -178,9 +181,9 @@ module bench_cube;
             $fwrite(f, "%h%h%h\n", t2, t1, t0);
         end
         repeat (more) repeat (max_clocks) @(posedge clk);
-        $display("%0s   res=%0d fast_clk=%0d: %0d restart, at most %0d clocks away, %0d corrections in %0d pictures",
-                 restarts == 1 && shown && away <= 8 && fast_clk == (res == 2'd2) ? "ok" : "BAD",
-                 res, fast_clk, restarts, away, moved, more + 2);
+        $display("%0s   res=%0d fast_clk=%0d aud32k=%0d: %0d restart, at most %0d clocks away, %0d corrections in %0d pictures",
+                 restarts == 1 && shown && away <= 8 && fast_clk == (res == 2'd2) && (!aud32k || dut.aud_32k) ? "ok" : "BAD",
+                 res, fast_clk, dut.aud_32k, restarts, away, moved, more + 2);
         $finish;
     end
 endmodule

@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 SpiLiam
 # SPDX-License-Identifier: CERN-OHL-S-2.0
 # Source: https://github.com/SpiLiam/OpenCubeHDMI
-"""The words and the letters of the 12-row telemetry menu. Run `python tools/menu.py` to write src/menu_text.v."""
+"""The words and the letters of the 14-row telemetry menu. Run `python tools/menu.py` to write src/menu_text.v."""
 
-# 0..11: main menu; 16..27: confirmation prompt; 32..63: right-hand value strings (from col 14).
+# 0..13: main menu; 16..29: confirmation prompt; 32..63: right-hand value strings (from col 14).
 # Dynamic 2-char token pairs substituted in menu_view.v:
-#   ^_ = seconds left, !" = LOCK OK/NO, #$ = PAD OK/NO, &' = AUD OK/NO
+#   ^_ = seconds left, !" = LOCK OK/NO, #$ = PAD OK/NO, &' = AUD 48/32/NO
 TEXT = {
     0:  "      OPENCUBEHDMI      ",
     1:  " INPUT",
@@ -13,17 +13,19 @@ TEXT = {
     3:  " ASPECT",
     4:  " EDGES",
     5:  " SCAN",
-    6:  " DEINT",
-    7:  " RANGE",
-    8:  " TEST",
-    9:  " OK",
-    10: " LOCK:!\"  PAD:#$  AUD:&'",
-    11: " A:OK  L/R:SET  B:EXIT  ",
+    6:  " MASK",
+    7:  " DEINT",
+    8:  " RANGE",
+    9:  " HDMI",
+    10: " TEST",
+    11: " OK",
+    12: " LOCK:!\"  PAD:#$  AUD:&'",
+    13: " A:OK  L/R:SET  B:EXIT  ",
 
     16: "      OPENCUBEHDMI      ",
-    19: "   KEEP THIS PICTURE?   ",
-    21: "   A: YES      B: NO    ",
-    23: "           ^_           ",
+    20: "   KEEP THIS PICTURE?   ",
+    22: "   A: YES      B: NO    ",
+    24: "           ^_           ",
 
     # Console input modes (32..39)
     32: " 240P 60HZ", 33: " 480I 60HZ", 34: " 480P 60HZ", 35: " NO SIGNAL",
@@ -36,13 +38,21 @@ TEXT = {
     45: "< SHARP  >", 46: "< SMOOTH >", 47: "< CRISP  >",
     # CRT scanlines (48..51)
     48: "<  OFF   >", 49: "<  LOW   >", 50: "<  MED   >", 51: "<  HIGH  >",
-    # Deinterlacing (52..53)
-    52: "<  BOB   >", 53: "<  ELA   >",
-    # RGB range (54..55)
-    54: "<  FULL  >", 55: "< TV LIM >",
-    # Test pattern (56..58)
-    56: "<  OFF   >", 57: "<  BARS  >", 58: "<  GRID  >",
+    # CRT phosphor mask (52..55)
+    52: "<  OFF   >", 53: "< GRILLE >", 54: "<  SLOT  >", 55: "< SHADOW >",
+    # Deinterlacing (56..57)
+    56: "<  BOB   >", 57: "<  ELA   >",
+    # RGB range (58..59)
+    58: "<  FULL  >", 59: "< TV LIM >",
+    # HDMI output mode (60..62)
+    60: "<  GAME  >", 61: "<  ALLM  >", 62: "<  DVI   >",
+    # Test pattern (63 = off fallback; full 0..4 handled dynamically via 48/63? No, keep 63=OFF and share?
+    # Better: use compact right_text mapping in menu_view.v reusing "<  OFF   >" at 48!)
 }
+# Test patterns placed in rows 26..30 (spare prompt slots, never shown during asking!)
+TEXT.update({
+    26: "<  OFF   >", 27: "<  BARS  >", 28: "<  GRID  >", 29: "< PLUGE  >", 30: "< CHECK  >",
+})
 
 LETTERS = {
     "A": "01110 10001 10001 11111 10001 10001 10001", "B": "11110 10001 10001 11110 10001 10001 11110",
@@ -79,7 +89,7 @@ def dots(letter):
 def row(number):
     """One of the 64 texts, 32 letters long."""
     words = TEXT.get(number, "")
-    return (words if number < 32 else " " * 14 + words).ljust(32)[:32]
+    return (words if number < 26 else " " * 14 + words).ljust(32)[:32]
 
 
 def case(name, width_in, width_out, values):

@@ -86,10 +86,10 @@ module bench_top_cube;
     initial begin
         wait (dut.menu_reset === 1'b0);
         check_stream(674.0, "top_cube 1080p");
-        // Navigate board buttons: open menu -> change 1080p->1440p -> 7x down to line 7 (OK) -> apply
+        // Navigate board buttons: open menu -> change 1080p->1440p -> 9x down to line 9 (OK) -> apply
         press_board(2'b01);
         press_board(2'b10);
-        repeat (7) press_board(2'b01);
+        repeat (9) press_board(2'b01);
         press_board(2'b10);
         wait (dut.fast_clk === 1'b1);
         check_stream(562.0, "top_cube 1440p");

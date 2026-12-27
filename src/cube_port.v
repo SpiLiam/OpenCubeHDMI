@@ -25,12 +25,14 @@ module cube_port (
     output reg         fast,            // 576 or 480 rows at once
     output reg         interlaced,
     output reg         lower,           // the field whose rows lie half a row lower
-    output reg         mode_tog         // toggles atomically whenever mode flags update
+    output reg         mode_tog,        // toggles atomically whenever mode flags update
+    output reg         short_240p       // 1 for 262-line NTSC 240p (GBI/Swiss 60.054 Hz)
 );
-    initial begin started = 0; mode_tog = 0; end
+    initial begin started = 0; mode_tog = 0; short_240p = 0; end
 
-    reg [7:0] d0;
-    reg       s0, s1;
+    reg [7:0] d0 /* synthesis syn_useioff = 1 */;
+    reg       s0 /* synthesis syn_useioff = 1 */;
+    reg       s1;
     always @(posedge clk54) begin d0 <= data; s0 <= csel; s1 <= s0; end
 
     // ------------------------------------------------------------ bytes to points
@@ -66,6 +68,8 @@ module cube_port (
     wire      middle_now = vs_now && !vs ? !hs_rise && h >= 10'd214 && h < 10'd646 : middle;
     wire      long_line  = h == 10'd863;
     wire      weave      = !progressive && middle_now != middle_field;
+    // Accept both standard libogc2 263-line 240p and 262-line 240p (GBI/Swiss), plus 312-line PAL 288p.
+    wire      line_ok    = (line == last_line) || (!progressive && !weave && ((!long_line && line == 10'd261) || (long_line && line == 10'd311)));
     always @(posedge clk54) begin
         last_line <= fast ? (pal ? 10'd624 : 10'd524) : (pal ? 10'd312 : 10'd262) - {9'd0, middle_field};
         if (point) begin
@@ -81,13 +85,14 @@ module cube_port (
                 if (vs_now && !seen_vs) begin
                     seen_vs      <= 1'b1;
                     line         <= 10'd0;
-                    good         <= regular && line == last_line && interlaced == weave && fast == progressive && pal == long_line;
+                    good         <= regular && line_ok && interlaced == weave && fast == progressive && pal == long_line;
                     regular      <= 1'b1;
                     pal          <= long_line;
                     fast         <= progressive;
                     interlaced   <= weave;
                     middle_field <= middle_now;
                     lower        <= weave && middle_now != long_line;
+                    short_240p   <= !long_line && !progressive && !weave && (line == 10'd261);
                     mode_tog     <= !mode_tog;
                 end else if (line != 10'd1023)
                     line <= line + 10'd1;

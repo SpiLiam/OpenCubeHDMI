@@ -47,12 +47,14 @@ module line_buf (
 
     // Registered one-hot CEB & 3-group replicated read address (0 LUT levels into SDPB/CEB).
     reg [11:0] ceb_r     /* synthesis syn_preserve = 1 */;
+    reg [11:0] ceb_r_d1  /* synthesis syn_preserve = 1 */;
     reg [9:0]  rd_off_r0 /* synthesis syn_preserve = 1 */;
     reg [9:0]  rd_off_r1 /* synthesis syn_preserve = 1 */;
     reg [9:0]  rd_off_r2 /* synthesis syn_preserve = 1 */;
     reg [3:0]  rd_bank_d0, rd_bank_d1, rd_bank_d2;
     always @(posedge rd_clk) begin
         ceb_r     <= rd_en ? (12'd1 << rd_bank) : 12'd0;
+        ceb_r_d1  <= ceb_r;
         rd_off_r0 <= rd_off;
         rd_off_r1 <= rd_off;
         rd_off_r2 <= rd_off;
@@ -72,8 +74,8 @@ module line_buf (
             reg [15:0] dout_s1, dout_s2;
             always @(posedge wr_clk) if (cea_b) mem[wr_off] <= wr_data;
             always @(posedge rd_clk) begin
-                if (ceb_r[b]) dout_s1 <= mem[rd_off_b];
-                dout_s2 <= dout_s1;
+                if (ceb_r[b])    dout_s1 <= mem[rd_off_b];
+                if (ceb_r_d1[b]) dout_s2 <= dout_s1;
             end
             assign bank_do[b] = dout_s2;
 `elsif __ICARUS__
@@ -81,8 +83,8 @@ module line_buf (
             reg [15:0] dout_s1, dout_s2;
             always @(posedge wr_clk) if (cea_b) mem[wr_off] <= wr_data;
             always @(posedge rd_clk) begin
-                if (ceb_r[b]) dout_s1 <= mem[rd_off_b];
-                dout_s2 <= dout_s1;
+                if (ceb_r[b])    dout_s1 <= mem[rd_off_b];
+                if (ceb_r_d1[b]) dout_s2 <= dout_s1;
             end
             assign bank_do[b] = dout_s2;
 `else
@@ -106,7 +108,7 @@ module line_buf (
                 .CLKB(rd_clk),
                 .CEA(cea_b),
                 .CEB(ceb_r[b]),
-                .OCE(1'b1),
+                .OCE(ceb_r_d1[b]),
                 .RESET(1'b0)
             );
             assign bank_do[b] = do_full[15:0];

@@ -47,11 +47,11 @@ module top (
     wire [4:0]  lines;
     wire [1:0]  stretch;
     wire [7:0]  shape, code;
-    formats formats (clk, 2'd1, 2'd0, 1'b0, half, h_active, h_total, h_sync, h_sync_end, v_active, v_total, v_sync, v_sync_end,
+    formats formats (clk, 2'd1, 3'b000, 1'b0, half, h_active, h_total, h_sync, h_sync_end, v_active, v_total, v_sync, v_sync_end,
                      lines, stretch, shape, code);
     wire        even, odd;
     hdmi_tx tx (clk, reset, half, h_active, h_total, h_sync, h_sync_end, v_active, v_total, v_sync, v_sync_end,
-                5'd0, stretch, shape, code, 1'b0, !pressed[1], 1'b0, x, y, x_ext, y_ext, even, odd, rgb, 20'd148750, strobe, left, right, word[0], word[1], word[2], word[3]);
+                5'd0, stretch, shape, code, 1'b0, !pressed[1], 1'b0, 1'b0, 1'b0, x, y, x_ext, y_ext, even, odd, rgb, 20'd148750, strobe, left, right, word[0], word[1], word[2], word[3]);
 
     genvar i;
     generate

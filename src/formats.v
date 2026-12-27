@@ -14,7 +14,7 @@
 module formats (
     input  wire        clk,
     input  wire [1:0]  resolution,      // 0: 1280x720, 1: 1920x1080, 2: 1920x1440 (4:3)
-    input  wire [1:0]  kind,            // 50 Hz; every row at once in half the lines (240p, 288p)
+    input  wire [2:0]  kind,            // {short_240p, 50 Hz, slow_prog (240p/288p)}
     input  wire        wide,            // 0: 4:3, 1: 16:9 widescreen
     output reg         half /* synthesis syn_preserve = 1 */,
     output reg  [11:0] h_active /* synthesis syn_preserve = 1 */,
@@ -33,25 +33,28 @@ module formats (
     reg [5:0] width;
     reg [2:0] front;
     reg [1:0] res_f /* synthesis syn_preserve = 1 */;
-    reg [1:0] kind_f /* synthesis syn_preserve = 1 */;
+    reg [2:0] kind_f /* synthesis syn_preserve = 1 */;
     reg       wide_f /* synthesis syn_preserve = 1 */;
     always @(posedge clk) begin
         res_f  <= resolution;
         kind_f <= kind;
         wide_f <= wide;
         case ({res_f, kind_f})
-            4'b0000: {h_total, v_total, lines, stretch} <= {12'd1650, 11'd750,  5'd0,  2'd1};
-            4'b0001: {h_total, v_total, lines, stretch} <= {12'd1662, 11'd746,  5'd5,  2'd1};
-            4'b0010: {h_total, v_total, lines, stretch} <= {12'd1978, 11'd750,  5'd8,  2'd2};
-            4'b0011: {h_total, v_total, lines, stretch} <= {12'd1954, 11'd758,  5'd11, 2'd1};
-            4'b1000: {h_total, v_total, lines, stretch} <= {12'd2000, 11'd1485, 5'd0,  2'd1};
-            4'b1001: {h_total, v_total, lines, stretch} <= {12'd2016, 11'd1476, 5'd14, 2'd3};
-            4'b1010: {h_total, v_total, lines, stretch} <= {12'd2372, 11'd1501, 5'd23, 2'd3};
-            4'b1011: {h_total, v_total, lines, stretch} <= {12'd2351, 11'd1512, 5'd15, 2'd2};
-            4'b0101: {h_total, v_total, lines, stretch} <= {12'd2216, 11'd1119, 5'd10, 2'd1};
-            4'b0110: {h_total, v_total, lines, stretch} <= {12'd2635, 11'd1126, 5'd23, 2'd1};
-            4'b0111: {h_total, v_total, lines, stretch} <= {12'd2652, 11'd1117, 5'd2,  2'd1};
-            default: {h_total, v_total, lines, stretch} <= {12'd2200, 11'd1125, 5'd0,  2'd1};
+            5'b00_000: {h_total, v_total, lines, stretch} <= {12'd1650, 11'd750,  5'd0,  2'd1};
+            5'b00_001: {h_total, v_total, lines, stretch} <= {12'd1662, 11'd746,  5'd5,  2'd1};
+            5'b00_010: {h_total, v_total, lines, stretch} <= {12'd1978, 11'd750,  5'd8,  2'd2};
+            5'b00_011: {h_total, v_total, lines, stretch} <= {12'd1954, 11'd758,  5'd11, 2'd1};
+            5'b00_101: {h_total, v_total, lines, stretch} <= {12'd1649, 11'd749,  5'd14, 2'd3}; // 240p-262 (60.054 Hz)
+            5'b10_000: {h_total, v_total, lines, stretch} <= {12'd2000, 11'd1485, 5'd0,  2'd1};
+            5'b10_001: {h_total, v_total, lines, stretch} <= {12'd2016, 11'd1476, 5'd14, 2'd3};
+            5'b10_010: {h_total, v_total, lines, stretch} <= {12'd2372, 11'd1501, 5'd23, 2'd3};
+            5'b10_011: {h_total, v_total, lines, stretch} <= {12'd2351, 11'd1512, 5'd15, 2'd2};
+            5'b10_101: {h_total, v_total, lines, stretch} <= {12'd2007, 11'd1477, 5'd4,  2'd1}; // 240p-262 (60.054 Hz)
+            5'b01_001: {h_total, v_total, lines, stretch} <= {12'd2216, 11'd1119, 5'd10, 2'd1};
+            5'b01_010: {h_total, v_total, lines, stretch} <= {12'd2635, 11'd1126, 5'd23, 2'd1};
+            5'b01_011: {h_total, v_total, lines, stretch} <= {12'd2652, 11'd1117, 5'd2,  2'd1};
+            5'b01_101: {h_total, v_total, lines, stretch} <= {12'd2188, 11'd1129, 5'd17, 2'd2}; // 240p-262 (60.054 Hz)
+            default:   {h_total, v_total, lines, stretch} <= {12'd2200, 11'd1125, 5'd0,  2'd1};
         endcase
         case (res_f)
             2'd0:    {half, h_active, v_active, back, width, front} <= {1'b1, 12'd1280, 11'd720,  9'd260, 6'd40, 3'd5};

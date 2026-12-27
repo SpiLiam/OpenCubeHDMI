@@ -50,7 +50,10 @@ module pll_cube (
     reg [1:0] lock1440_s = 2'b00;
     reg [1:0] lock2_s    = 2'b00;
     reg [4:0] switch_wait = 5'd0;
-    reg       switching = 1'b0;
+    reg [5:0] wake_cnt    = 6'd0;
+    reg       switching   = 1'b0;
+    reg       second_rst  = 1'b1;
+    reg       locked_r    = 1'b0;
     wire      second_locked;
     wire      active_ok = fast_sel ? lock1440_s[1] : lock1080_s[1];
     wire      target_ok = fast_sync[1] ? lock1440_s[1] : lock1080_s[1];
@@ -59,9 +62,12 @@ module pll_cube (
         lock1080_s <= {lock1080_s[0], lock_1080};
         lock1440_s <= {lock1440_s[0], lock_1440};
         lock2_s    <= {lock2_s[0], second_locked};
+        second_rst <= !active_ok || switching;
+        locked_r   <= active_ok && !switching && (state == ST_RUN) && lock2_s[1];
         case (state)
             ST_RUN: begin
                 switching <= 1'b0;
+                wake_cnt  <= 6'd0;
                 if (fast_sync[1] != fast_sel) begin
                     // Wake target stage-1 PLLA before switching DCS.
                     if (fast_sync[1]) pwd_1440 <= 1'b0;
@@ -74,12 +80,18 @@ module pll_cube (
                 end
             end
             ST_WAKE: begin
+                // Require 64 consecutive locked clk54 cycles before switching DCS.
                 if (target_ok) begin
-                    switching   <= 1'b1;
-                    switch_wait <= 5'd0;
-                    fast_sel    <= fast_sync[1];
-                    state       <= ST_SWITCH;
-                end
+                    if (&wake_cnt) begin
+                        switching   <= 1'b1;
+                        switch_wait <= 5'd0;
+                        fast_sel    <= fast_sync[1];
+                        wake_cnt    <= 6'd0;
+                        state       <= ST_SWITCH;
+                    end else
+                        wake_cnt <= wake_cnt + 6'd1;
+                end else
+                    wake_cnt <= 6'd0;
             end
             ST_SWITCH: begin
                 switching <= 1'b1;
@@ -114,11 +126,11 @@ module pll_cube (
         .FCLKIN("113.9341"), .IDIV_SEL(2), .FBDIV_SEL(1), .MDIV_SEL(15), .MDIV_FRAC_SEL(5),
         .ODIV0_SEL(5), .ODIV1_SEL(1), .CLKOUT0_EN("TRUE"), .CLKOUT1_EN("TRUE"), .CLKFB_SEL("INTERNAL")
     ) second (
-        .CLKIN(middle), .RESET(!active_ok || switching),
+        .CLKIN(middle), .RESET(second_rst),
         .CLKFB(1'b0), .PLLPWD(1'b0), .RESET_I(1'b0), .RESET_O(1'b0),
         .PSSEL(3'b0), .PSDIR(1'b0), .PSPULSE(1'b0), .SSCPOL(1'b0), .SSCON(1'b0), .SSCMDSEL(7'b0), .SSCMDSEL_FRAC(3'b0),
         .MDCLK(1'b0), .MDOPC(2'b0), .MDAINC(1'b0), .MDWDI(8'b0),
         .LOCK(second_locked), .CLKOUT0(clk), .CLKOUT1(clk_x5)
     );
-    assign locked = active_ok && !switching && (state == ST_RUN) && second_locked;
+    assign locked = locked_r;
 endmodule

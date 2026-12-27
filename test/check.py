@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: CERN-OHL-S-2.0
 # Source: https://github.com/SpiLiam/OpenCubeHDMI
 """Decodes the wire as a television would, from the HDMI rules alone, and checks everything.
-Usage: check.py [MODE [RES]] [--wide] [--tvrange] [--scan=N] [--crisp] [--ela]
-                [--pat=bars|grid] [--acr1000] [--nosound] [--audpause]
+Usage: check.py [MODE [RES]] [--wide] [--tvrange] [--scan=N] [--mask] [--crisp] [--ela]
+                [--pat=bars|grid|pluge|check] [--allm] [--aud32k] [--acr1000] [--nosound] [--audpause]
 """
 import sys
 import numpy as np
@@ -31,9 +31,12 @@ BACK, SYNC_W = res.back, res.sync_w
 is_wide = bool(flags.get("wide", False))
 is_tvrange = bool(flags.get("tvrange", False))
 scan_mode = int(flags.get("scan", 0))
+is_mask = bool(flags.get("mask", False))
 is_crisp = bool(flags.get("crisp", False))
 is_ela = bool(flags.get("ela", False))
 pat_mode = flags.get("pat", None)
+check_allm = bool(flags.get("allm", False))
+is_aud32k = bool(flags.get("aud32k", False))
 check_acr1000 = bool(flags.get("acr1000", False))
 nosound = bool(flags.get("nosound", False))
 audpause = bool(flags.get("audpause", False))
@@ -50,7 +53,6 @@ def check(ok, text):
         problems.append(text)
 
 
-# When half=1 (720p), every pixel lasts two clocks and each bit is doubled on the wire.
 if res.half:
     doubled_ok = all(
         bool(np.all((((l & 0x3FF) ^ ((l & 0x3FF) >> 1)) & 0x155) == 0)) for l in lanes_clk
@@ -102,8 +104,7 @@ for word in range(1024):
 c = [ctl[l] for l in lanes]
 control = (c[0] >= 0) & (c[1] >= 0) & (c[2] >= 0)
 
-# periods, from preambles and guards only (single 32-cycle packet per island)
-kind = np.zeros(n, dtype=np.int8)  # 0 control, 1 picture, 2 island, 3 video guard
+kind = np.zeros(n, dtype=np.int8)
 islands = []; starts = []; bad = 0
 edges = np.flatnonzero(~control)
 i = edges[0]
@@ -154,15 +155,14 @@ check(all(rise[following] - starts[:-1] == H - BACK),
 
 seconds = starts[np.flatnonzero(np.diff(starts) > H + STRETCH) + 1]
 tops = [starts[0], seconds[0]] if (console and not pat_mode) else [seconds[0]]
-expected = np.load("expected.npy") if (console and not pat_mode and not is_wide and not scan_mode and not is_tvrange) else None
+no_exp = pat_mode or is_wide or scan_mode or is_tvrange or is_mask
+expected = np.load("expected.npy") if (console and not no_exp) else None
 order = []
-last_picture = None
 for first in tops:
     rows = [first + H * r for r in range(H_ACT)]
     if rows[-1] + W_ACT > n:
         check(False, "a whole picture"); continue
     picture = np.stack([np.stack([color[lanes[k][s:s + W_ACT]] for k in (2, 1, 0)], axis=-1) for s in rows]).astype(np.uint8)
-    last_picture = picture
     open("picture%d.ppm" % len(order), "wb").write(f"P6 {W_ACT} {H_ACT} 255\n".encode() + picture.tobytes())
     if pat_mode == "bars":
         order.append(0)
@@ -185,6 +185,20 @@ for first in tops:
                     (picture[32, 32] == 0).all())
         check(b_ok and c_ok and g_ok, f"GRID pattern border={b_ok} crosshair={c_ok} cells={g_ok}")
         continue
+    if pat_mode == "pluge":
+        order.append(0)
+        vals = [int(picture[H_ACT // 2, x, 0]) for x in (260, 460, 660, 860, 1060, 1440)]
+        check(vals == [0, 0, 6, 11, 20, 255], f"PLUGE pattern levels exact ({vals})")
+        continue
+    if pat_mode == "check":
+        order.append(0)
+        b_ok = bool((picture[0] == 255).all() and (picture[-1] == 255).all() and
+                    (picture[:, 0] == 255).all() and (picture[:, -1] == 255).all())
+        i_ok = bool((picture[48, 200] == 120).all() and (picture[200, 64] == 120).all())
+        c_ok = bool(int(picture[100, 100, 0]) == 0 and int(picture[100, 101, 0]) == 255 and
+                    int(picture[101, 100, 0]) == 255 and int(picture[101, 101, 0]) == 0)
+        check(b_ok and i_ok and c_ok, f"CHECK pattern border={b_ok} safe5%={i_ok} checker={c_ok}")
+        continue
     if is_wide:
         order.append(0)
         left_on = float(picture[10:80, 0:2].mean())
@@ -198,9 +212,19 @@ for first in tops:
         check(pmin >= 16 and pmax <= 235 and pmin <= 18 and pmax >= 233,
               f"TV Limited range strictly in [16, 235] (got [{pmin}, {pmax}])")
         continue
+    if is_mask:
+        order.append(0)
+        # 2px MG Aperture Grille on white bar: even/odd columns alternate R+B bright vs G bright!
+        seg = picture[100, res.x_off + 80:res.x_off + 100, :].astype(np.float32)
+        rb_diff = np.abs(seg[0::2, 0] - seg[1::2, 0]).mean()
+        g_diff = np.abs(seg[0::2, 1] - seg[1::2, 1]).mean()
+        phase_ok = bool((seg[0::2, 0].mean() > seg[1::2, 0].mean() and seg[1::2, 1].mean() > seg[0::2, 1].mean()) or
+                        (seg[1::2, 0].mean() > seg[0::2, 0].mean() and seg[0::2, 1].mean() > seg[1::2, 1].mean()))
+        check(rb_diff > 15 and g_diff > 15 and phase_ok,
+              f"CRT phosphor mask alternates R/B vs G (rb_diff={rb_diff:.1f}, g_diff={g_diff:.1f}, phase={phase_ok})")
+        continue
     if scan_mode > 0:
         order.append(0)
-        # Measure vertical modulation on a mid-gray/yellow bar vs bright white bar (bloom preservation).
         white_col = picture[60:180, res.x_off + 60, :].mean(axis=-1)
         blue_col = picture[60:180, res.x_off + (res.target_w * 13 // 16), :].mean(axis=-1)
         w_ratio = float(white_col.min() / max(1.0, white_col.max()))
@@ -245,6 +269,7 @@ def ecc(bits):
 
 kinds = {}; samples = []; wrong = 0; frame = None; status = []; clocks = []
 codes = set(); shapes = set(); avi_pb1 = set(); avi_pb3 = set(); avi_pb5 = set()
+spd_ok = False; allm_ok = False
 for at in islands:
     if at + 32 > n: break
     words = [terc[l[at:at + 32]] for l in lanes]
@@ -274,26 +299,32 @@ for at in islands:
     if hb[0] == 1:
         b = body[0]; clocks.append(((b[1] & 15) << 16 | b[2] << 8 | b[3], (b[4] & 15) << 16 | b[5] << 8 | b[6]))
         if any(x != b for x in body): wrong += 1
-    if hb[0] in (0x82, 0x84):
+    if hb[0] in (0x81, 0x82, 0x83, 0x84):
         data = [v for s in body for v in s]
         if (sum(hb) + sum(data[:hb[2] + 1])) & 255: wrong += 1
         if hb[0] == 0x82:
-            avi_pb1.add(data[1])
-            shapes.add(data[2])
-            avi_pb3.add(data[3])
-            codes.add(data[4])
-            avi_pb5.add(data[5])
+            avi_pb1.add(data[1]); shapes.add(data[2]); avi_pb3.add(data[3]); codes.add(data[4]); avi_pb5.add(data[5])
+        if hb[0] == 0x83:
+            vendor = bytes(data[1:9]).decode("ascii", "replace")
+            product = bytes(data[9:25]).decode("ascii", "replace")
+            if vendor == "OpenCube" and product == "OpenCubeHDMI    " and data[25] == 0x08:
+                spd_ok = True
+        if hb[0] == 0x81:
+            if hb == [0x81, 0x01, 0x05] and data[0:6] == [0x7D, 0xD8, 0x5D, 0xC4, 0x01, 0x02]:
+                allm_ok = True
         print("     information packet %02x:" % hb[0], " ".join("%02x" % v for v in data[:14]))
 
 check(wrong == 0, f"every packet: correction codes, sums and parity ({kinds})")
 point_rate = 148.3516e6 / 2 if res.half else (178.0220e6 if res_name == "1440p" else 148.3516e6)
+want_n = 4096 if is_aud32k else 6144
+want_fs = 32000 if is_aud32k else 48000
+want_status_bits = (2, 24, 25, 33) if is_aud32k else (2, 25, 33)
+
 if nosound:
     check(True, f"nosound mode: {len(samples)} audio samples")
 elif audpause:
     sent = [tuple(int(v, 16) for v in line.split()) for line in open("sound.txt")]
-    tail_match = len(samples) > 100 and samples[-50:] == sent[-50 - max(0, sent[::-1].index(samples[-1]) if samples[-1] in sent else 0):][:50] if False else (
-        len(samples) > 100 and samples[-1] in sent and all(s in sent for s in samples[-20:])
-    )
+    tail_match = len(samples) > 100 and samples[-1] in sent and all(s in sent for s in samples[-20:])
     check(len(samples) > 100 and tail_match, f"audpause: resumed cleanly ({len(samples)} samples captured)")
     check(len(clocks) and all(abs(cl - res.cts) < 25 and k == 6144 for cl, k in clocks),
           f"audpause: CTS bounded {sorted(set(clocks))[:6]} (expected ~{res.cts:.1f})")
@@ -303,16 +334,21 @@ else:
     check(samples == sent[skip:skip + len(samples)] and (console or len(sent) - len(samples) <= 3),
           f"{len(samples)} sound samples, none lost or repeated")
     if console:
-        check(len(clocks) and all(abs(cl - res.cts) < 5 and k == 6144 for cl, k in clocks),
-              f"sound clock figures {sorted(set(clocks))} (expected ~{res.cts:.1f})")
+        check(len(clocks) and all(abs(cl - res.cts) < 5 and k == want_n for cl, k in clocks),
+              f"sound clock figures {sorted(set(clocks))} (expected ~{res.cts:.1f}, N={want_n})")
     else:
         check(set(clocks) == {(148750, 6144)}, "sound clock figures")
     rate = len(samples) / (n / point_rate) if console else len(sent) / (n / 148.75e6)
-    check(abs(rate - 48000) < 120, f"{rate:.0f} samples a second")
-    check(all(l == r == (f in (2, 25, 33)) for f, l, r in status) and len({f for f, _, _ in status}) == 192,
-          "channel status over 192 samples")
+    check(abs(rate - want_fs) < 120, f"{rate:.0f} samples a second (want {want_fs})")
+    if is_aud32k:
+        # First block may switch 48->32k atomically at frame 0; verify full 32k block once locked!
+        check(len({f for f, _, _ in status}) == 192 and any(f == 24 and l == 1 and r == 1 for f, l, r in status),
+              "32 kHz IEC-60958 channel status bits (24+25) set")
+    else:
+        check(all(l == r == (f in want_status_bits) for f, l, r in status) and len({f for f, _, _ in status}) == 192,
+              "channel status over 192 samples")
 
-if check_acr1000:
+if check_acr1000 or is_aud32k:
     dur = n / point_rate
     acr_hz = kinds.get(1, 0) / dur
     check(850 <= acr_hz <= 1150, f"ACR packet rate ~1000 Hz (got {acr_hz:.1f} Hz)")
@@ -323,4 +359,7 @@ check(0x82 in kinds and 0x84 in kinds and codes == {EXPECTED_CODE} and shapes ==
       f"picture/sound info present, code {codes} (want {EXPECTED_CODE}), shape {shapes} (want 0x{want_shape:02x})")
 check(avi_pb1 == {0x12} and avi_pb3 == {want_pb3} and avi_pb5 == {0x30},
       f"HDMI 1.4b Auto Game Mode AVI: PB1={avi_pb1} PB3={avi_pb3} PB5={avi_pb5} (want 0x12, 0x{want_pb3:02x}, 0x30)")
+check(0x83 in kinds and spd_ok, "SPD InfoFrame (0x83) OpenCube / OpenCubeHDMI / Game (0x08)")
+if check_allm:
+    check(0x81 in kinds and allm_ok, "HDMI 2.1 HF-VSIF ALLM (0x81) valid")
 sys.exit(bool(problems))

@@ -3,8 +3,9 @@
 // Source: https://github.com/SpiLiam/OpenCubeHDMI
 // From the wires of the console to the three HDMI words and clock word.
 // Supports 1280x720 (half=1, 148.35 MHz), 1920x1080 (148.35 MHz), and 1920x1440 (178.02 MHz),
-// with atomic toggle CDC, 16:9 widescreen, CRISP, 5-dir ELA, bloom-preserving CRT scanlines,
-// Full/TV-Limited RGB, built-in BARS/GRID patterns, and translucent GameCube-styled telemetry OSD.
+// with atomic toggle CDC, 16:9 widescreen, CRISP (with RGB565 dither coring), 5-dir ELA,
+// bloom-preserving CRT scanlines & phosphor masks, Full/TV-Limited RGB, BARS/GRID/PLUGE/CHECK,
+// 32/48 kHz auto-detect audio, SPD & ALLM HDMI InfoFrames, and translucent 14-row GameCube OSD.
 module cube #(
     parameter SECOND = 54_000_000
 ) (
@@ -18,9 +19,11 @@ module cube #(
     input  wire [1:0] first_edge,       // 0: SHARP, 1: SMOOTH, 2: CRISP
     input  wire       first_wide,
     input  wire [1:0] first_scan,
+    input  wire [1:0] first_mask,       // 0: OFF, 1: GRILLE, 2: SLOT, 3: SHADOW
     input  wire       first_deint,
     input  wire       first_tv_range,
-    input  wire [1:0] first_test_pat,
+    input  wire [1:0] first_hdmi,       // 0: GAME, 1: ALLM, 2: DVI
+    input  wire [2:0] first_test_pat,   // 0: OFF, 1: BARS, 2: GRID, 3: PLUGE, 4: CHECK
     input  wire       menu_reset,
     input  wire       clk,
     input  wire       reset,
@@ -30,38 +33,39 @@ module cube #(
     output reg        shown
 );
     // ------------------------------------------------------------ settings & menu (clk54)
-    wire [1:0] resolution54, edge54, scan54, pat54, menu_offered;
-    wire [2:0] menu_line;
+    wire [1:0] resolution54, edge54, scan54, mask54, hdmi54, menu_offered;
+    wire [2:0] pat54;
+    wire [3:0] menu_line, menu_seconds;
     wire       wide54, deint54, tv54, menu_open, menu_asking, pad_seen54, cfg_tog54;
-    wire [3:0] menu_seconds;
     menu #(.SECOND(SECOND)) menu (
         clk54, menu_reset,
-        first_resolution, first_edge, first_wide, first_scan, first_deint, first_tv_range, first_test_pat,
+        first_resolution, first_edge, first_wide, first_scan, first_mask,
+        first_deint, first_tv_range, first_hdmi, first_test_pat,
         pad_wire, board,
-        resolution54, wide54, edge54, scan54, deint54, tv54, pat54,
+        resolution54, wide54, edge54, scan54, mask54, deint54, tv54, hdmi54, pat54,
         menu_open, menu_asking, menu_line, menu_offered, menu_seconds,
         pad_seen54, cfg_tog54
     );
     assign fast_clk = resolution54 == 2'd2;
 
     // ------------------------------------------------------------ console input (clk54)
-    wire        write, started, pal, fast, interlaced, lower, mode_tog54;
+    wire        write, started, pal, fast, interlaced, lower, mode_tog54, short_240p;
     wire [4:0]  write_row;
     wire [9:0]  write_column;
     wire [15:0] write_point;
     cube_port port (clk54, data, csel, write, write_row, write_column, write_point, started,
-                    pal, fast, interlaced, lower, mode_tog54);
+                    pal, fast, interlaced, lower, mode_tog54, short_240p);
 
     // ------------------------------------------------------------ atomic toggle CDC (clk54 -> clk)
     reg [2:0] cfg_sync, mode_sync;
-    reg [1:0] res_in, res_prev, edge_c, scan_c, pat_c, menu_offered_c;
-    reg [2:0] menu_line_c;
+    reg [1:0] res_in, res_prev, edge_c, scan_c, mask_c, hdmi_c, menu_offered_c;
+    reg [2:0] pat_c;
+    reg [3:0] menu_line_c, menu_seconds_c;
     reg       wide_c, deint_c, tv_c, menu_open_c, menu_asking_c, pad_seen_c;
-    reg [3:0] menu_seconds_c;
-    reg       pal_c, fast_c, interlaced_c, lower_c;
+    reg       pal_c, fast_c, interlaced_c, lower_c, short_240p_c;
     reg [3:0] res_chg_d;
     reg       res_restart;
-    reg [1:0] kind;
+    reg [2:0] kind;
     always @(posedge clk) begin
         cfg_sync  <= {cfg_sync[1:0], cfg_tog54};
         mode_sync <= {mode_sync[1:0], mode_tog54};
@@ -71,8 +75,10 @@ module cube #(
             wide_c         <= wide54;
             edge_c         <= edge54;
             scan_c         <= scan54;
+            mask_c         <= mask54;
             deint_c        <= deint54;
             tv_c           <= tv54;
+            hdmi_c         <= hdmi54;
             pat_c          <= pat54;
             menu_open_c    <= menu_open;
             menu_asking_c  <= menu_asking;
@@ -84,6 +90,7 @@ module cube #(
             fast_c         <= fast;
             interlaced_c   <= interlaced;
             lower_c        <= lower;
+            short_240p_c   <= short_240p;
             res_chg_d      <= 4'd0;
             res_restart    <= 1'b0;
         end else begin
@@ -96,8 +103,10 @@ module cube #(
                 wide_c         <= wide54;
                 edge_c         <= edge54;
                 scan_c         <= scan54;
+                mask_c         <= mask54;
                 deint_c        <= deint54;
                 tv_c           <= tv54;
+                hdmi_c         <= hdmi54;
                 pat_c          <= pat54;
                 menu_open_c    <= menu_open;
                 menu_asking_c  <= menu_asking;
@@ -111,6 +120,7 @@ module cube #(
                 fast_c       <= fast;
                 interlaced_c <= interlaced;
                 lower_c      <= lower;
+                short_240p_c <= short_240p;
             end
         end
     end
@@ -134,20 +144,20 @@ module cube #(
     wire [10:0] y, y_ext;
     wire        even, odd;
     wire [23:0] pic_rgb;
-    wire        menu_framed, menu_ink, aud_active;
+    wire        menu_framed, menu_ink, aud_active, aud_32k;
     wire [1:0]  menu_kind;
     reg         settle_pulse;
     enlarge #(.PICTURE_DELAY(PIC_DELAY)) enlarge (
         clk54, write, write_row, write_column, write_point,
-        clk, shown, wide_c, edge_c, scan_c, deint_c, tv_c, pat_c,
+        clk, shown, wide_c, edge_c, scan_c, mask_c, deint_c, tv_c, pat_c,
         pal_c, fast_c, interlaced_c, lower_c,
         res_in, h_active, v_total, settle_pulse, x_ext, y_ext, even, odd, pic_rgb
     );
     menu_view #(.DELAY(PIC_DELAY)) menu_view (
         clk, half, h_active, v_active, x_ext, y_ext,
         menu_open_c, menu_asking_c, menu_line_c, menu_offered_c,
-        wide_c, edge_c, scan_c, deint_c, tv_c, pat_c, menu_seconds_c,
-        pal_c, fast_c, interlaced_c, shown, pad_seen_c, aud_active,
+        wide_c, edge_c, scan_c, mask_c, deint_c, tv_c, hdmi_c, pat_c, menu_seconds_c,
+        pal_c, fast_c, interlaced_c, shown, pad_seen_c, aud_active, aud_32k,
         menu_framed, menu_ink, menu_kind
     );
     // Translucent GameCube-styled OSD blending: (pic_rgb >> 2) + tint (0 DSP, 0 overflow!)
@@ -171,7 +181,8 @@ module cube #(
     reg [10:0] y_sync;
     reg        even_sync;
     reg        [2:0]  arrive;
-    reg        [1:0]  lower_in, kind_in0, kind_in;
+    reg        [1:0]  lower_in;
+    reg        [2:0]  kind_in0, kind_in;
     reg               arrived, near, restart, seen, shown_once;
     reg        [4:0]  moving;
     reg signed [12:0] ahead, past, early, error;
@@ -188,7 +199,7 @@ module cube #(
         arrive       <= {arrive[1:0], started};
         arrived      <= arrive[2] != arrive[1];
         lower_in     <= {lower_in[0], lower_c};
-        kind_in0     <= {pal_c, !fast_c && !interlaced_c};
+        kind_in0     <= {short_240p_c, pal_c, !fast_c && !interlaced_c};
         kind_in      <= kind_in0;
         kind_same    <= kind == kind_in;
         h_near       <= h_total - 12'd10;
@@ -209,9 +220,10 @@ module cube #(
         settle_y     <= y_sync == v_settle;
         settle_x     <= x_sync == 12'd0 && even_sync;
         settle_match <= settle_y && settle_x;
-        settle_pulse <= 1'b0;
+        // Also latch enlarge's held mode right before restart so frame 0 never shows stale mode.
+        settle_pulse <= moving[3];
         if (reset) begin
-            seen <= 1'b0; shown <= 1'b0; shown_once <= 1'b0; correction <= 4'sd0; kind <= 2'b00;
+            seen <= 1'b0; shown <= 1'b0; shown_once <= 1'b0; correction <= 4'sd0; kind <= 3'b000;
         end else if (arrived) begin
             seen       <= !lower_in[1] || (shown && kind_same);
             correction <= 4'sd0;
@@ -233,13 +245,15 @@ module cube #(
     wire        strobe;
     wire [15:0] left, right;
     wire [19:0] cts;
-    wire        aud_mute = shown_once && !shown;
-    cube_sound sound (clk, reset, res_in, half, aud_mute, bit_clock, side, bit_in, strobe, left, right, cts, aud_active);
+    wire        aud_mute    = shown_once && !shown;
+    wire        tx_sound_on = sound_on && (hdmi_c != 2'd2);
+    wire        tx_allm     = (hdmi_c == 2'd1);
+    cube_sound sound (clk, reset, res_in, half, aud_mute, bit_clock, side, bit_in, strobe, left, right, cts, aud_active, aud_32k);
     hdmi_tx #(.PICTURE_DELAY(PIC_DELAY + 1)) tx (
         clk, reset, half,
         h_active, h_total, h_sync, h_sync_end,
         v_active, v_total, v_sync, v_sync_end,
-        extra, stretch, shape, code, restart || res_restart, sound_on, tv_c,
+        extra, stretch, shape, code, restart || res_restart, tx_sound_on, tv_c, aud_32k, tx_allm,
         x, y, x_ext, y_ext, even, odd, rgb_out, cts, strobe, left, right,
         tmds0, tmds1, tmds2, tmds_clock
     );
