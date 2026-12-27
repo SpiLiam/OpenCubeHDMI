@@ -286,12 +286,13 @@ module menu_text (input wire clk, input wire [10:0] at, output reg [5:0] out) /*
         11'd993: out <= 6'd41;
         11'd994: out <= 6'd18;
         11'd995: out <= 6'd51;
+        11'd1006: out <= 6'd28;
         11'd1008: out <= 6'd51;
         11'd1009: out <= 6'd33;
         11'd1010: out <= 6'd54;
         11'd1011: out <= 6'd37;
         11'd1012: out <= 6'd36;
-        11'd1013: out <= 6'd1;
+        11'd1015: out <= 6'd30;
         11'd1025: out <= 6'd33;
         11'd1026: out <= 6'd53;
         11'd1027: out <= 6'd52;

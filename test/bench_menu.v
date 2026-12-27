@@ -142,7 +142,7 @@ module bench_menu;
     task count_row12(output integer cnt);
         integer tx;
         begin
-            vy = (1080 / 2) - 224 + 12 * 32 + 16;
+            vy = (1080 / 2) - 224 + 12 * 32 + 18; // dot_y = 4 (distinguishes '4'/'8', '3'/'2', 'N'/'O')
             vx = 0;
             repeat (48) @(posedge clk);
             cnt = 0;

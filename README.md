@@ -7,6 +7,16 @@
 
 ![The test picture](docs/test-picture.png)
 
+### On-Screen Menu (Simulation)
+
+Rendered directly from `src/menu_view.v`, `src/menu_text.v`, and `src/cube.v` blending over the simulated `480p → 1080p` frame:
+
+| Page 1 — Picture & Output | Page 2 — Color, Zoom, Audio Pro & Flash |
+|---|---|
+| ![OSD Page 1](docs/osd-page1.png) | ![OSD Page 2](docs/osd-page2.png) |
+| **15 s Resolution Confirmation** | **2 s Mode-Change Toast HUD** |
+| ![OSD Confirm](docs/osd-confirm.png) | ![OSD Toast](docs/osd-toast.png) |
+
 ## Why
 
 The usual open-source HDMI mods for the GameCube output the console's own picture, up to 480p, and the television enlarges it. OpenCubeHDMI enlarges it inside the FPGA with sub-millisecond latency (no external SDRAM needed for line-buffered scaling), supporting **720p, 1080p and 1920×1440 (4:3)** with dynamic clock switching (`3× PLLA + DCS`), 1D color LUTs, Audio Pro DSP, a 2-page on-screen menu, SPI NOR Flash persistence, USB-C WebSerial control, and a zero-wire TV self-test generator.
@@ -56,13 +66,13 @@ The usual open-source HDMI mods for the GameCube output the console's own pictur
 
 | Metric | Rev A | Rev B |
 |---|---|---|
-| **Max frequency `clk`** *(target `178.017 MHz`)* | **`179.071 MHz`** (`+0.033 ns`) | **`188.390 MHz`** (`+0.309 ns`) |
-| **Max frequency `clk54`** *(target `53.999 MHz`)* | **`123.309 MHz`** | **`107.639 MHz`** |
+| **Max frequency `clk`** *(target `178.017 MHz`)* | **`189.461 MHz`** (`+0.339 ns`) | **`182.878 MHz`** (`+0.149 ns`) |
+| **Max frequency `clk54`** *(target `53.999 MHz`)* | **`130.124 MHz`** | **`109.450 MHz`** |
 | **Timing violations (Setup / Hold / MPW)** | **`0`** (`TNS = 0.000`, MPW `+0.568 ns`) | **`0`** (`TNS = 0.000`, MPW `+0.568 ns`) |
-| **Total Power** | **`303.480 mW`** | **`303.484 mW`** |
+| **Total Power** | **`303.489 mW`** | **`303.473 mW`** |
 | **BSRAM** *(18 Kb blocks)* | **`29 / 56` (`52 %`)** (`24 SDPB + 5 pROM`, `gowin_add_SDPB = 0`) | **`29 / 56` (`52 %`)** (`24 SDPB + 5 pROM`, `gowin_add_SDPB = 0`) |
 | **DSP** | **`8.5 / 28` (`31 %`)** | **`8.5 / 28` (`31 %`)** |
-| **Logic / Registers** | `7,974 / 23,040` (`35 %`) · `8,294 / 23,280` (`36 %`) · `RAM16 = 0` | `8,020 / 23,040` (`35 %`) · `8,282 / 23,280` (`36 %`) · `RAM16 = 2` |
+| **Logic / Registers** | `7,993 / 23,040` (`35 %`) · `8,299 / 23,280` (`36 %`) · `RAM16 = 0` | `7,994 / 23,040` (`35 %`) · `8,280 / 23,280` (`36 %`) · `RAM16 = 2` |
 
 **Docker simulation suite (`tools/test.sh`, `1,162` `ok`, `0` `BAD`):**
 
@@ -99,7 +109,7 @@ The chip's datasheet allows up to 2.0 Gbit/s on each output pair.
 |---|---|---|
 | 1280×720 | ~0.74 Gbit/s | implemented & passes simulation + Gowin |
 | 1920×1080 | 1.49 Gbit/s | implemented & passes simulation + Gowin |
-| 1920×1440 (4:3) | ~1.78 Gbit/s | implemented & passes simulation + Gowin (`179.1 / 188.4 MHz` vs `178.0 MHz`) |
+| 1920×1440 (4:3) | ~1.78 Gbit/s | implemented & passes simulation + Gowin (`189.5 / 182.9 MHz` vs `178.0 MHz`) |
 | 2560×1440 | ~2.42 Gbit/s | not possible without an external HDMI TX (e.g., MS7210) |
 
 ## Hardware for the test

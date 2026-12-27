@@ -115,17 +115,20 @@ module menu_view #(
 
     // 4: which text row, bank & style tag (shared exact pipeline for main box AND toast HUD)
     reg [5:0]  left_text, right_text;
-    reg        right_bank1, is_toast3;
+    reg        right_bank1, is_toast3, blank3;
     reg [1:0]  row_kind3;
     reg [10:0] at3;
     reg [2:0]  dot_x3, dot_y3;
     reg        in3, border3;
     wire [3:0] row_idx = by[8:5];
+    wire [4:0] by_sub   = by[4:0] - 5'd2;
+    wire [4:0] t_by_sub = t_by[4:0] - 5'd2;
     wire [5:0] mask_row = (mask_in == 3'd4) ? 6'd17 : (mask_in == 3'd5) ? 6'd18 : (6'd52 + {4'd0, mask_in[1:0]});
     wire [5:0] mode_row = !s_shown ? 6'd35 : (6'd32 + {3'd0, s_mode});
     always @(posedge clk) begin
         right_bank1 <= 1'b0;
         is_toast3   <= 1'b0;
+        blank3      <= 1'b0;
         if (!open_in) begin
             // Compact top-left 12-char mode toast HUD
             left_text   <= 6'd0;
@@ -134,14 +137,17 @@ module menu_view #(
             is_toast3   <= t_in2;
             at3         <= {6'd0, t_bx[9:5]};
             dot_x3      <= t_bx[4:2];
-            dot_y3      <= t_by[4:2];
+            dot_y3      <= (t_by[4:0] < 5'd2 || t_by[4:0] >= 5'd30) ? 3'd7 : t_by_sub[4:2];
             in3         <= t_in2;
             border3     <= t_bx < 10'd2 || t_bx >= 10'd382 || t_by < 9'd2 || t_by >= 9'd30;
         end else begin
             left_text  <= {1'b0, asking_in, row_idx};
             right_text <= {1'b0, asking_in, row_idx};
             row_kind3  <= (row_idx == 4'd0) ? 2'd1 : 2'd0;
-            if (!asking_in) begin
+            if (asking_in) begin
+                // Mask packed Bank 0 / Page 1 strings behind the 15 s confirmation prompt.
+                blank3 <= (row_idx != 4'd0) && (row_idx != 4'd4) && (row_idx != 4'd6) && (row_idx != 4'd8);
+            end else begin
                 if (!page_in) case (row_idx)
                     4'd1:  right_text <= mode_row;
                     4'd2:  begin right_text <= 6'd40 + {4'd0, offered_in}; if (line_in == 4'd0) row_kind3 <= 2'd2; end
@@ -156,8 +162,8 @@ module menu_view #(
                     4'd11: if (line_in == 4'd9) row_kind3 <= 2'd2;
                     default: ;
                 endcase else case (row_idx)
-                    4'd0:  left_text <= 6'd14; // Page 1 header
-                    4'd1:  begin left_text <= 6'd0;  right_text <= mode_row; end
+                    4'd0:  begin left_text <= 6'd14; right_text <= 6'd14; end // Page 1 header [2/2]
+                    4'd1:  begin left_text <= 6'd1;  right_text <= mode_row; end
                     4'd2:  begin left_text <= 6'd26; right_text <= 6'd36 + {3'd0, color_in};  right_bank1 <= 1'b1; if (line_in == 4'd0) row_kind3 <= 2'd2; end
                     4'd3:  begin left_text <= 6'd27; right_text <= 6'd44 + {3'd0, zoom_in};   right_bank1 <= 1'b1; if (line_in == 4'd1) row_kind3 <= 2'd2; end
                     4'd4:  begin left_text <= 6'd28; right_text <= bt709_in ? 6'd21 : 6'd19;                       if (line_in == 4'd2) row_kind3 <= 2'd2; end
@@ -168,15 +174,15 @@ module menu_view #(
                     4'd9:  begin left_text <= 6'd33; right_text <= saved_in ? 6'd31 : 6'd25;                       if (line_in == 4'd7) row_kind3 <= 2'd2; end
                     4'd10: begin left_text <= 6'd34; right_text <= 6'd63;                                          if (line_in == 4'd8) row_kind3 <= 2'd2; end
                     4'd11: begin left_text <= 6'd35; right_text <= 6'd63;                     right_bank1 <= 1'b1; if (line_in == 4'd9) row_kind3 <= 2'd2; end
-                    4'd13: left_text <= 6'd15; // Page 1 footer
+                    4'd13: begin left_text <= 6'd15; right_text <= 6'd15; end // Page 1 footer
                     default: ;
                 endcase
             end
             at3     <= {2'b00, row_idx, bx[9:5]};
             dot_x3  <= bx[4:2];
-            dot_y3  <= by[4:2];
+            dot_y3  <= (by[4:0] < 5'd2 || by[4:0] >= 5'd30) ? 3'd7 : by_sub[4:2];
             in3     <= in2;
-            border3 <= bx < 10'd4 || bx >= 10'd764 || by < 9'd4 || by >= 9'd444;
+            border3 <= bx < 10'd4 || bx >= 10'd764 || by < 9'd2 || by >= 9'd446;
         end
     end
 
@@ -210,7 +216,9 @@ module menu_view #(
     // Tokens: '!'=1, '"'=2 (LOCK), '#'=3, '$'=4 (PAD), '&'=6, '\''=7 (AUD), '('=8 (VU L), ')'=9 (VU R), '^'=62, '_'=63 (seconds)
     always @(posedge clk) begin
         if (in3) begin
-            if (is_toast3)
+            if (blank3)
+                at4 <= 11'd0;
+            else if (is_toast3)
                 at4 <= toast_mid ? {right_text, at3[4:0] + 5'd13} : 11'd0;
             else
                 at4 <= {use_right ? right_text : left_text, use_right ? col_bank : at3[4:0]};

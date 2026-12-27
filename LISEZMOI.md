@@ -7,6 +7,16 @@ Sortie HDMI **720p, 1080p et 1920×1440** **avec le son** pour la GameCube, sur 
 
 ![La mire](docs/test-picture.png)
 
+### Menu à l'écran (simulation)
+
+Rendus générés directement depuis `src/menu_view.v`, `src/menu_text.v` et le mélange translucide exact de `src/cube.v` sur l'image simulée `480p → 1080p` :
+
+| Page 1 — Image & sortie | Page 2 — Couleur, Zoom, Audio Pro & Flash |
+|---|---|
+| ![OSD Page 1](docs/osd-page1.png) | ![OSD Page 2](docs/osd-page2.png) |
+| **Confirmation 15 s** | **Toast changement de mode 2 s** |
+| ![OSD Confirmation](docs/osd-confirm.png) | ![OSD Toast](docs/osd-toast.png) |
+
 ## Pourquoi
 
 Les mods HDMI libres habituels sortent l'image de la console telle quelle, jusqu'au 480p, et c'est la télé qui l'agrandit. OpenCubeHDMI l'agrandit directement dans le FPGA avec moins de **1 ms de latence** (sans besoin de SDRAM pour la mise à l'échelle par tampons de lignes), en **720p, 1080p et 1920×1440 (4:3)**, avec bascule dynamique d'horloge (`3× PLLA + DCS`), LUT couleur 1D, DSP Audio Pro, menu à l'écran 2 pages, persistance Flash SPI NOR, interface USB-C WebSerial et auto-test TV sans soudure.
@@ -56,13 +66,13 @@ Les mods HDMI libres habituels sortent l'image de la console telle quelle, jusqu
 
 | Mesure | Rev A | Rev B |
 |---|---|---|
-| **Fréquence max `clk`** *(cible `178,017 MHz`)* | **`179,071 MHz`** (`+0,033 ns`) | **`188,390 MHz`** (`+0,309 ns`) |
-| **Fréquence max `clk54`** *(cible `53,999 MHz`)* | **`123,309 MHz`** | **`107,639 MHz`** |
+| **Fréquence max `clk`** *(cible `178,017 MHz`)* | **`189,461 MHz`** (`+0,339 ns`) | **`182,878 MHz`** (`+0,149 ns`) |
+| **Fréquence max `clk54`** *(cible `53,999 MHz`)* | **`130,124 MHz`** | **`109,450 MHz`** |
 | **Violations timing (Setup / Hold / MPW)** | **`0`** (`TNS = 0.000`, MPW `+0,568 ns`) | **`0`** (`TNS = 0.000`, MPW `+0,568 ns`) |
-| **Consommation totale** | **`303,480 mW`** | **`303,484 mW`** |
+| **Consommation totale** | **`303,489 mW`** | **`303,473 mW`** |
 | **BSRAM** *(blocs 18 Kb)* | **`29 / 56` (`52 %`)** (`24 SDPB + 5 pROM`, `gowin_add_SDPB = 0`) | **`29 / 56` (`52 %`)** (`24 SDPB + 5 pROM`, `gowin_add_SDPB = 0`) |
 | **DSP** | **`8,5 / 28` (`31 %`)** | **`8,5 / 28` (`31 %`)** |
-| **Logique / Registres** | `7 974 / 23 040` (`35 %`) · `8 294 / 23 280` (`36 %`) · `RAM16 = 0` | `8 020 / 23 040` (`35 %`) · `8 282 / 23 280` (`36 %`) · `RAM16 = 2` |
+| **Logique / Registres** | `7 993 / 23 040` (`35 %`) · `8 299 / 23 280` (`36 %`) · `RAM16 = 0` | `7 994 / 23 040` (`35 %`) · `8 280 / 23 280` (`36 %`) · `RAM16 = 2` |
 
 **Suite de simulation Docker (`tools/test.sh`, `1 162` `ok`, `0` `BAD`) :**
 
@@ -99,7 +109,7 @@ La fiche de la puce permet jusqu'à 2,0 Gbit/s par paire de sortie.
 |---|---|---|
 | 1280×720 | ~0,74 Gbit/s | implémenté & validé en simulation + Gowin |
 | 1920×1080 | 1,49 Gbit/s | implémenté & validé en simulation + Gowin |
-| 1920×1440 (4:3) | ~1,78 Gbit/s | implémenté & validé en simulation + Gowin (`179,1 / 188,4 MHz` vs `178,0 MHz`) |
+| 1920×1440 (4:3) | ~1,78 Gbit/s | implémenté & validé en simulation + Gowin (`189,5 / 182,9 MHz` vs `178,0 MHz`) |
 | 2560×1440 | ~2,42 Gbit/s | impossible sans puce HDMI externe (ex. MS7210) |
 
 ## Matériel pour l'essai

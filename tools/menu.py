@@ -56,7 +56,7 @@ BANK0_RIGHT = {
     # AUTO PROF ON / SAVE idle / SAVE done
     23: "<   ON   >",
     25: "< FLASH  >",
-    31: "  SAVED!  ",
+    31: "< SAVED  >",
     # TEST 0..4
     26: "<  OFF   >", 27: "<  BARS  >", 28: "<  GRID  >", 29: "< PLUGE  >", 30: "< CHECK  >",
     # Console input modes (32..39)
