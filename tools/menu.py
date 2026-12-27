@@ -1,13 +1,26 @@
 # SPDX-FileCopyrightText: 2026 SpiLiam
 # SPDX-License-Identifier: CERN-OHL-S-2.0
 # Source: https://github.com/SpiLiam/OpenCubeHDMI
-"""The words and the letters of the 14-row telemetry menu. Run `python tools/menu.py` to write src/menu_text.v."""
+"""The words and letters of the 2-page 14-row telemetry menu + toast HUD.
+Fits strictly in a single 64x32x6 menu_text BSRAM and 512x8 menu_font BSRAM.
+Run `python tools/menu.py` to write src/menu_text.v.
+"""
 
-# 0..13: main menu; 16..29: confirmation prompt; 32..63: right-hand value strings (from col 14).
-# Dynamic 2-char token pairs substituted in menu_view.v:
-#   ^_ = seconds left, !" = LOCK OK/NO, #$ = PAD OK/NO, &' = AUD 48/32/NO
-TEXT = {
-    0:  "      OPENCUBEHDMI      ",
+# Full 24-col headers/footers/telemetry/prompt (cols 0..23)
+FULL_ROWS = {
+    0:  "   OPENCUBEHDMI  [1/2]  ",
+    12: " LOCK:!\" PAD:#$ AUD:&'()",
+    13: " A:OK L/R:PAGE  B:EXIT  ",
+    14: "   OPENCUBEHDMI  [2/2]  ",
+    15: " A:SET L/R:PAGE B:EXIT  ",
+    16: "      OPENCUBEHDMI      ",
+    20: "   KEEP THIS PICTURE?   ",
+    22: "   A: YES      B: NO    ",
+    24: "           ^_           ",
+}
+
+# Left labels (cols 0..13) — Page 0 (rows 1..11), Page 1 (rows 26..35)
+LEFT_TEXT = {
     1:  " INPUT",
     2:  " SCREEN",
     3:  " ASPECT",
@@ -19,14 +32,33 @@ TEXT = {
     9:  " HDMI",
     10: " TEST",
     11: " OK",
-    12: " LOCK:!\"  PAD:#$  AUD:&'",
-    13: " A:OK  L/R:SET  B:EXIT  ",
 
-    16: "      OPENCUBEHDMI      ",
-    20: "   KEEP THIS PICTURE?   ",
-    22: "   A: YES      B: NO    ",
-    24: "           ^_           ",
+    26: " COLOR",
+    27: " ZOOM",
+    28: " MATRIX",
+    29: " AUDIO",
+    30: " GAIN",
+    31: " I2S",
+    32: " AUTO PROF",
+    33: " SAVE",
+    34: " DEFAULTS",
+    35: " PAGE 1",
+}
 
+# Bank 0 right-hand 10-char value strings (cols 14..23)
+BANK0_RIGHT = {
+    # MASK 4..5 (spare confirm rows)
+    17: "< RGB 3PX>",
+    18: "< LCD GRD>",
+    # MATRIX 0..1
+    19: "< BT.601 >",
+    21: "< BT.709 >",
+    # AUTO PROF ON / SAVE idle / SAVE done
+    23: "<   ON   >",
+    25: "< FLASH  >",
+    31: "  SAVED!  ",
+    # TEST 0..4
+    26: "<  OFF   >", 27: "<  BARS  >", 28: "<  GRID  >", 29: "< PLUGE  >", 30: "< CHECK  >",
     # Console input modes (32..39)
     32: " 240P 60HZ", 33: " 480I 60HZ", 34: " 480P 60HZ", 35: " NO SIGNAL",
     36: " 288P 50HZ", 37: " 576I 50HZ", 38: " 576P 50HZ", 39: " NO SIGNAL",
@@ -38,7 +70,7 @@ TEXT = {
     45: "< SHARP  >", 46: "< SMOOTH >", 47: "< CRISP  >",
     # CRT scanlines (48..51)
     48: "<  OFF   >", 49: "<  LOW   >", 50: "<  MED   >", 51: "<  HIGH  >",
-    # CRT phosphor mask (52..55)
+    # CRT phosphor mask 0..3 (52..55)
     52: "<  OFF   >", 53: "< GRILLE >", 54: "<  SLOT  >", 55: "< SHADOW >",
     # Deinterlacing (56..57)
     56: "<  BOB   >", 57: "<  ELA   >",
@@ -46,13 +78,39 @@ TEXT = {
     58: "<  FULL  >", 59: "< TV LIM >",
     # HDMI output mode (60..62)
     60: "<  GAME  >", 61: "<  ALLM  >", 62: "<  DVI   >",
-    # Test pattern (63 = off fallback; full 0..4 handled dynamically via 48/63? No, keep 63=OFF and share?
-    # Better: use compact right_text mapping in menu_view.v reusing "<  OFF   >" at 48!)
+    # DEFAULTS
+    63: "< RESET  >",
 }
-# Test patterns placed in rows 26..30 (spare prompt slots, never shown during asking!)
-TEXT.update({
-    26: "<  OFF   >", 27: "<  BARS  >", 28: "<  GRID  >", 29: "< PLUGE  >", 30: "< CHECK  >",
-})
+
+# Bank 1 right-hand 10-char value strings (cols 0..9 of rows 36..63, ZERO overlap with LEFT_TEXT!)
+BANK1_RIGHT = {
+    # COLOR 0..7 (36..43)
+    36: "<  OFF   >", 37: "< CRT2.4 >", 38: "< JP9300 >", 39: "< WARMD55>",
+    40: "< GBA/GBP>", 41: "< BOOST  >", 42: "< VIVID  >", 43: "< DMG GRN>",
+    # ZOOM 0..4 (44..48)
+    44: "<  FIT   >", 45: "< INT 2X >", 46: "< CROP640>", 47: "< CROP704>", 48: "<  GBP   >",
+    # AUDIO 0..3 (49..52)
+    49: "< STEREO >", 50: "<  SWAP  >", 51: "<  MONO  >", 52: "<  MUTE  >",
+    # GAIN 0..7 (53..60)
+    53: "<  0 DB  >", 54: "< +3 DB  >", 55: "< +6 DB  >", 56: "< +9 DB  >",
+    57: "< +12 DB >", 58: "< -3 DB  >", 59: "< -6 DB  >", 60: "< -12 DB >",
+    # I2S 0..1 (61..62)
+    61: "< GC 0B  >", 62: "< I2S 1B >",
+    # BACK (63)
+    63: "<  BACK  >",
+}
+
+# Collision checks
+for r in FULL_ROWS:
+    assert r not in LEFT_TEXT and r not in BANK0_RIGHT and r not in BANK1_RIGHT, f"Collision on FULL row {r}"
+for r in BANK1_RIGHT:
+    assert r not in LEFT_TEXT, f"Collision between BANK1 and LEFT on row {r}"
+for r, s in LEFT_TEXT.items():
+    assert len(s) <= 14, f"LEFT_TEXT[{r}] too long: {s!r}"
+for r, s in BANK0_RIGHT.items():
+    assert len(s) == 10, f"BANK0_RIGHT[{r}] must be 10 chars: {s!r}"
+for r, s in BANK1_RIGHT.items():
+    assert len(s) == 10, f"BANK1_RIGHT[{r}] must be 10 chars: {s!r}"
 
 LETTERS = {
     "A": "01110 10001 10001 11111 10001 10001 10001", "B": "11110 10001 10001 11110 10001 10001 11110",
@@ -78,18 +136,35 @@ LETTERS = {
     "/": "00001 00010 00010 00100 01000 01000 10000", "%": "11001 11010 00010 00100 01000 01011 10011",
     "-": "00000 00000 00000 11111 00000 00000 00000", ".": "00000 00000 00000 00000 00000 01100 01100",
     "+": "00000 00100 00100 11111 00100 00100 00000",
+    "[": "01110 01000 01000 01000 01000 01000 01110", "]": "01110 00010 00010 00010 00010 00010 01110",
 }
 
 
-def dots(letter):
-    """8 rows of 8 dots, the leftmost in the highest bit."""
-    return [int(row, 2) << 2 for row in LETTERS[letter].split()] + [0] if letter in LETTERS else [0] * 8
+def dots(code):
+    """8 rows of 8 dots, leftmost in MSB. Slots 1..7 hold bottom-up VU bargraph glyphs."""
+    idx = code - 32
+    if 1 <= idx <= 7:
+        return [0x7C if r >= (7 - idx) else 0x00 for r in range(7)] + [0]
+    ch = chr(code)
+    return [int(r, 2) << 2 for r in LETTERS[ch].split()] + [0] if ch in LETTERS else [0] * 8
 
 
 def row(number):
-    """One of the 64 texts, 32 letters long."""
-    words = TEXT.get(number, "")
-    return (words if number < 26 else " " * 14 + words).ljust(32)[:32]
+    """One of the 64 texts, 32 characters long, combining FULL_ROWS, LEFT_TEXT, BANK1_RIGHT, BANK0_RIGHT."""
+    buf = [" "] * 32
+    if number in FULL_ROWS:
+        for i, c in enumerate(FULL_ROWS[number]):
+            buf[i] = c
+    if number in LEFT_TEXT:
+        for i, c in enumerate(LEFT_TEXT[number]):
+            buf[i] = c
+    if number in BANK1_RIGHT:
+        for i, c in enumerate(BANK1_RIGHT[number]):
+            buf[i] = c
+    if number in BANK0_RIGHT:
+        for i, c in enumerate(BANK0_RIGHT[number]):
+            buf[14 + i] = c
+    return "".join(buf)
 
 
 def case(name, width_in, width_out, values):
@@ -104,4 +179,4 @@ if __name__ == "__main__":
     with open("src/menu_text.v", "w", encoding="utf8", newline="\n") as out:
         out.write(head + "// Written by tools/menu.py: change it there.\n")
         out.write(case("menu_text", 11, 6, [ord(c) - 32 for n in range(64) for c in row(n)]))
-        out.write(case("menu_font", 9, 8, [d for c in range(32, 96) for d in dots(chr(c))]))
+        out.write(case("menu_font", 9, 8, [d for c in range(32, 96) for d in dots(c)]))

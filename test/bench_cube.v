@@ -19,9 +19,9 @@ module bench_cube;
     reg [8:0] after [0:2159999];
     reg       changed = 0;
     integer   size = 900900, size_after = 900900, cycles = 0, frame = 900900, points = 2475000, more = 0;
-    reg       wide = 0, ela = 0, tvrange = 0, nosig = 0, switch720 = 0, audpause = 0, aud32k = 0;
-    reg [1:0] edge_mode = 0, scan = 0, mask = 0, hdmi_mode = 0;
-    reg [2:0] pat = 0;
+    reg       wide = 0, ela = 0, tvrange = 0, bt709 = 0, nosig = 0, switch720 = 0, audpause = 0, aud32k = 0, audswitch = 0, i2s1 = 0;
+    reg [1:0] edge_mode = 0, scan = 0, hdmi_mode = 0, aud_route = 0;
+    reg [2:0] mask = 0, color_prof = 0, zoom_mode = 0, pat = 0, aud_gain = 0;
     reg [1:0] board = 2'b00;
     reg [8:0] now = 0;
     integer at = 811111;
@@ -37,14 +37,21 @@ module bench_cube;
         if ($test$plusargs("wide"))      wide      = 1;
         if ($test$plusargs("ela"))       ela       = 1;
         if ($test$plusargs("tvrange"))   tvrange   = 1;
+        if ($test$plusargs("bt709"))     bt709     = 1;
         if ($test$plusargs("allm"))      hdmi_mode = 2'd1;
         if ($test$plusargs("dvi"))       hdmi_mode = 2'd2;
         if ($test$plusargs("aud32k"))    aud32k    = 1;
+        if ($test$plusargs("audswitch")) audswitch = 1;
+        if ($test$plusargs("i2s1"))      i2s1      = 1;
         if ($test$plusargs("switch720")) switch720 = 1;
         if ($test$plusargs("audpause"))  audpause  = 1;
         if ($value$plusargs("scan=%d", scan)) ;
         if ($value$plusargs("mask=%d", mask)) ;
+        if ($value$plusargs("color=%d", color_prof)) ;
+        if ($value$plusargs("zoom=%d", zoom_mode)) ;
         if ($value$plusargs("pat=%d", pat)) ;
+        if ($value$plusargs("audgain=%d", aud_gain)) ;
+        if ($value$plusargs("audroute=%d", aud_route)) ;
         if ($value$plusargs("change=%d", size_after)) $readmemh("after.hex", after);
     end
     always @(posedge clk54) begin
@@ -59,20 +66,26 @@ module bench_cube;
     end
 
     // 48000 samples/s (half-period 325.52 ns) or 32000 samples/s (half-period 488.28 ns)
-    reg bit_clock = 0, side = 0, bit_in = 0, aud_paused = 0;
+    reg bit_clock = 0, side = 0, bit_in = 0, aud_paused = 0, aud_rate_32 = 0, r_prev0 = 0;
     reg [15:0] l = 1, r = 7;
-    integer n = 0, s, f;
+    integer n = 0, s, f, samp_sent = 0;
     always begin
-        if (aud32k) #488281250;
-        else        #325520833;
+        if (aud32k || aud_rate_32) #488281250;
+        else                       #325520833;
         if (!aud_paused) bit_clock = !bit_clock;
     end
     always @(negedge bit_clock) begin
-        side   <= n < 16;
-        bit_in <= n < 16 ? l[15 - n] : r[31 - n];
+        side <= n < 16;
+        if (i2s1)
+            bit_in <= (n == 0) ? r_prev0 : (n <= 16) ? l[16 - n] : r[32 - n];
+        else
+            bit_in <= (n < 16) ? l[15 - n] : r[31 - n];
         if (n == 31) begin
             $fwrite(s, "%h %h\n", l, r);
+            r_prev0 <= r[0];
             l <= l + 16'd40503; r <= r + 16'd30011;
+            samp_sent <= samp_sent + 1;
+            if (audswitch && samp_sent == 180) aud_rate_32 <= 1'b1;
         end
         n <= n == 31 ? 0 : n + 1;
     end
@@ -80,9 +93,11 @@ module bench_cube;
     wire [9:0] t0, t1, t2, t3;
     wire shown, fast_clk;
     cube #(.SECOND(1000)) dut (
-        clk54, now[7:0], now[8], bit_clock, side, bit_in,
+        clk54, now[7:0], now[8], bit_clock, side, bit_in, i2s1,
         1'b1, board,
-        res, edge_mode, wide, scan, mask, ela, tvrange, hdmi_mode, pat,
+        res, edge_mode, wide, scan, mask, ela, tvrange, bt709, color_prof, zoom_mode, hdmi_mode, pat, aud_route, aud_gain,
+        1'b1, ,
+        , , , 1'b1,
         reset,
         clk, reset, 1'b1,
         fast_clk, t0, t1, t2, t3, shown

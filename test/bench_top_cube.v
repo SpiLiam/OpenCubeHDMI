@@ -36,6 +36,8 @@ module bench_top_cube;
         .clk54(clk54), .data(8'd0), .csel(1'b0),
         .bit_clock(1'b0), .side(1'b0), .bit_in(1'b0),
         .pad_wire(1'b1), .board(board), .silent(1'b0),
+        .uart_rx(1'b1), .uart_tx(),
+        .flash_cs_n(), .flash_sclk(), .flash_mosi(), .flash_miso(1'b1),
         .led(led), .tmds_p(p), .tmds_clk_p(clk_p)
     );
     defparam dut.cube.SECOND = 4000;

@@ -28,13 +28,24 @@ module pad #(
     reg [12:0] high_cnt = 13'd0;
     reg [6:0]  bits = 7'd0;
     reg [7:0]  question = 8'd0;
+    reg [7:0]  poll_mode = 8'd0;
     reg [15:0] answer = 16'd0;
     reg [7:0]  stick_x = 8'd128, stick_y = 8'd128;
+    reg [7:0]  center_x = 8'd128, center_y = 8'd128;
+    reg        calibrated = 1'b0;
     reg [24:0] idle_cnt = 25'd0;
 
     wire       fall = wire_prev && !wire_clean;
     wire [6:0] bits_final = bits == 7'd127 ? 7'd127 : bits + 7'd1;
     wire       sample_bit = (low_cnt < high_cnt[9:0]) || |high_cnt[12:10];
+    wire [8:0] cx_hi_on  = {1'b0, center_x} + 9'd56;
+    wire [8:0] cx_hi_off = {1'b0, center_x} + 9'd36;
+    wire [8:0] cx_lo_on  = {1'b0, center_x} > 9'd56 ? {1'b0, center_x} - 9'd56 : 9'd0;
+    wire [8:0] cx_lo_off = {1'b0, center_x} > 9'd36 ? {1'b0, center_x} - 9'd36 : 9'd0;
+    wire [8:0] cy_hi_on  = {1'b0, center_y} + 9'd56;
+    wire [8:0] cy_hi_off = {1'b0, center_y} + 9'd36;
+    wire [8:0] cy_lo_on  = {1'b0, center_y} > 9'd56 ? {1'b0, center_y} - 9'd56 : 9'd0;
+    wire [8:0] cy_lo_off = {1'b0, center_y} > 9'd36 ? {1'b0, center_y} - 9'd36 : 9'd0;
 
     always @(posedge clk54) begin
         sync <= {sync[0], wire_in};
@@ -49,7 +60,9 @@ module pad #(
                 // Finalize the bit that just ended using self-calibrating low/high ratio.
                 if (bits != 7'd127) bits <= bits + 7'd1;
                 if (bits < 7'd8)
-                    question <= {question[6:0], sample_bit};
+                    question  <= {question[6:0], sample_bit};
+                if (bits >= 7'd8 && bits < 7'd16)
+                    poll_mode <= {poll_mode[6:0], sample_bit};
                 if (bits >= 7'd25 && bits < 7'd41)
                     answer   <= {answer[14:0], sample_bit};
                 if (bits >= 7'd41 && bits < 7'd49)
@@ -76,17 +89,29 @@ module pad #(
                     // 100 us idle high: end of Joybus transaction.
                     in_pkt <= 1'b0;
                     bits   <= 7'd0;
-                    if (bits_final == 7'd90 && question == 8'h40 && !answer[15]) begin
+                    if (bits_final == 7'd90 && question == 8'h41 && !answer[15] && !answer[14] && answer[7]) begin
+                        // Snoop 0x41 Origin response to auto-calibrate drifted/worn analog sticks.
+                        if (stick_x >= 8'd96 && stick_x <= 8'd160) center_x <= stick_x;
+                        if (stick_y >= 8'd96 && stick_y <= 8'd160) center_y <= stick_y;
+                        calibrated <= 1'b1;
+                        idle_cnt   <= 25'd0;
+                    end else if (bits_final == 7'd90 && question == 8'h40 && poll_mode <= 8'h04
+                                 && !answer[15] && !answer[14] && answer[7]) begin
+                        if (!calibrated) begin
+                            if (stick_x >= 8'd96 && stick_x <= 8'd160) center_x <= stick_x;
+                            if (stick_y >= 8'd96 && stick_y <= 8'd160) center_y <= stick_y;
+                            calibrated <= 1'b1;
+                        end
                         buttons   <= answer;
-                        // Schmitt trigger hysteresis for analog stick menu navigation
-                        if (stick_y > 8'd192)      stick_dir[3] <= 1'b1;
-                        else if (stick_y < 8'd168) stick_dir[3] <= 1'b0;
-                        if (stick_y < 8'd64)       stick_dir[2] <= 1'b1;
-                        else if (stick_y > 8'd88)  stick_dir[2] <= 1'b0;
-                        if (stick_x > 8'd192)      stick_dir[1] <= 1'b1;
-                        else if (stick_x < 8'd168) stick_dir[1] <= 1'b0;
-                        if (stick_x < 8'd64)       stick_dir[0] <= 1'b1;
-                        else if (stick_x > 8'd88)  stick_dir[0] <= 1'b0;
+                        // Schmitt trigger hysteresis relative to calibrated stick center
+                        if ({1'b0, stick_y} > cy_hi_on)       stick_dir[3] <= 1'b1;
+                        else if ({1'b0, stick_y} < cy_hi_off) stick_dir[3] <= 1'b0;
+                        if ({1'b0, stick_y} < cy_lo_on)       stick_dir[2] <= 1'b1;
+                        else if ({1'b0, stick_y} > cy_lo_off) stick_dir[2] <= 1'b0;
+                        if ({1'b0, stick_x} > cx_hi_on)       stick_dir[1] <= 1'b1;
+                        else if ({1'b0, stick_x} < cx_hi_off) stick_dir[1] <= 1'b0;
+                        if ({1'b0, stick_x} < cx_lo_on)       stick_dir[0] <= 1'b1;
+                        else if ({1'b0, stick_x} > cx_lo_off) stick_dir[0] <= 1'b0;
                         answered  <= 1'b1;
                         connected <= 1'b1;
                         idle_cnt  <= 25'd0;
@@ -95,9 +120,12 @@ module pad #(
             end
         end else begin
             if (idle_cnt >= WATCHDOG) begin
-                buttons   <= 16'd0;
-                stick_dir <= 4'd0;
-                connected <= 1'b0;
+                buttons    <= 16'd0;
+                stick_dir  <= 4'd0;
+                connected  <= 1'b0;
+                calibrated <= 1'b0;
+                center_x   <= 8'd128;
+                center_y   <= 8'd128;
             end else
                 idle_cnt <= idle_cnt + 25'd1;
         end

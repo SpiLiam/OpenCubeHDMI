@@ -16,7 +16,9 @@ module formats (
     input  wire [1:0]  resolution,      // 0: 1280x720, 1: 1920x1080, 2: 1920x1440 (4:3)
     input  wire [2:0]  kind,            // {short_240p, 50 Hz, slow_prog (240p/288p)}
     input  wire        wide,            // 0: 4:3, 1: 16:9 widescreen
+    input  wire        bt709,           // 0: BT.601 (PB2 C=01), 1: BT.709 (PB2 C=10)
     output reg         half /* synthesis syn_preserve = 1 */,
+    output reg         v_neg /* synthesis syn_preserve = 1 */,
     output reg  [11:0] h_active /* synthesis syn_preserve = 1 */,
     output reg  [11:0] h_total  /* synthesis syn_preserve = 1 */,
     output reg  [11:0] h_sync   /* synthesis syn_preserve = 1 */,
@@ -35,10 +37,12 @@ module formats (
     reg [1:0] res_f /* synthesis syn_preserve = 1 */;
     reg [2:0] kind_f /* synthesis syn_preserve = 1 */;
     reg       wide_f /* synthesis syn_preserve = 1 */;
+    reg       bt709_f /* synthesis syn_preserve = 1 */;
     always @(posedge clk) begin
-        res_f  <= resolution;
-        kind_f <= kind;
-        wide_f <= wide;
+        res_f   <= resolution;
+        kind_f  <= kind;
+        wide_f  <= wide;
+        bt709_f <= bt709;
         case ({res_f, kind_f})
             5'b00_000: {h_total, v_total, lines, stretch} <= {12'd1650, 11'd750,  5'd0,  2'd1};
             5'b00_001: {h_total, v_total, lines, stretch} <= {12'd1662, 11'd746,  5'd5,  2'd1};
@@ -65,7 +69,8 @@ module formats (
         h_sync_end <= h_sync + {6'd0, width};
         v_sync     <= v_active + {8'd0, front};
         v_sync_end <= v_sync + 11'd5;
-        shape      <= (res_f == 2'd2 && !wide_f) ? 8'h18 : 8'h28;
+        shape      <= {bt709_f ? 2'b10 : 2'b01, (res_f == 2'd2 && !wide_f) ? 6'h18 : 6'h28};
+        v_neg      <= (res_f == 2'd2); // CVT-RB +H/-V polarity for 1920x1440
         code       <= res_f == 2'd2 ? 8'd0 : res_f == 2'd0 ? (kind_f[1] ? 8'd19 : 8'd4) : kind_f[1] ? 8'd31 : 8'd16;
     end
 endmodule

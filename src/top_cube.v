@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: 2026 SpiLiam
 // SPDX-License-Identifier: CERN-OHL-S-2.0
 // Source: https://github.com/SpiLiam/OpenCubeHDMI
-// The whole chip: console on one side, screen on the other. The pins of the console side are not chosen yet, so this
-// only serves to measure speed and room.
+// The whole chip: console on one side, screen on the other, plus optional USB-C UART & SPI NOR Flash persistence.
 module top_cube (
     input  wire       clk54,
     input  wire [7:0] data,
@@ -10,6 +9,12 @@ module top_cube (
     input  wire       pad_wire,
     input  wire [1:0] board,
     input  wire       silent,
+    input  wire       uart_rx,
+    output wire       uart_tx,
+    output wire       flash_cs_n,
+    output wire       flash_sclk,
+    output wire       flash_mosi,
+    input  wire       flash_miso,
     output wire       led,
     output wire [2:0] tmds_p,
     output wire       tmds_clk_p
@@ -47,9 +52,11 @@ module top_cube (
 
     wire [9:0] word [0:3];
     cube cube (
-        clk54, data, csel, bit_clock, side, bit_in,
+        clk54, data, csel, bit_clock, side, bit_in, 1'b0,
         pad_wire, board,
-        2'd1, 2'd0, 1'b0, 2'd0, 2'd0, 1'b1, 1'b0, 2'd0, 3'd0, // 1080p, SHARP, 4:3, scan OFF, mask OFF, ELA ON, Full, GAME, test OFF
+        2'd1, 2'd0, 1'b0, 2'd0, 3'd0, 1'b1, 1'b0, 1'b0, 3'd0, 3'd0, 2'd0, 3'd0, 2'd0, 3'd0,
+        uart_rx, uart_tx,
+        flash_cs_n, flash_sclk, flash_mosi, flash_miso,
         menu_reset,
         clk, reset, !silent_in[1],
         fast_clk, word[0], word[1], word[2], word[3], led

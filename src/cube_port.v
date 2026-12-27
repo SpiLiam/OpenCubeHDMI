@@ -12,7 +12,9 @@
 //   864 points a line:  576p 625 lines    576i 312 1/2 lines a field    288p 312 lines
 // The 720 points and the rows that count are found from the syncs, not from the blanking, because games blank more or
 // less of the picture. Their places come from the timing tables of libogc2.
-module cube_port (
+module cube_port #(
+    parameter NEG_EDGE = 0              // 1 to capture DOL-001 54 MHz video on negedge clk54
+) (
     input  wire        clk54,
     input  wire [7:0]  data,
     input  wire        csel,
@@ -33,11 +35,19 @@ module cube_port (
     reg [7:0] d0 /* synthesis syn_useioff = 1 */;
     reg       s0 /* synthesis syn_useioff = 1 */;
     reg       s1;
-    always @(posedge clk54) begin d0 <= data; s0 <= csel; s1 <= s0; end
+    generate
+        if (NEG_EDGE) begin : g_neg
+            always @(negedge clk54) begin d0 <= data; s0 <= csel; end
+        end else begin : g_pos
+            always @(posedge clk54) begin d0 <= data; s0 <= csel; end
+        end
+    endgenerate
+    always @(posedge clk54) s1 <= s0;
 
     // ------------------------------------------------------------ bytes to points
-    reg [7:0] y_held, c_held;
-    reg [2:0] gap;
+    reg [7:0] y_held /* synthesis syn_srlstyle = "registers" */;
+    reg [7:0] c_held /* synthesis syn_srlstyle = "registers" */;
+    reg [2:0] gap    /* synthesis syn_srlstyle = "registers" */;
     reg       point, point_blue, point_fast, point_slow;
     reg [7:0] point_y, point_c;
     always @(posedge clk54) begin
@@ -68,8 +78,9 @@ module cube_port (
     wire      middle_now = vs_now && !vs ? !hs_rise && h >= 10'd214 && h < 10'd646 : middle;
     wire      long_line  = h == 10'd863;
     wire      weave      = !progressive && middle_now != middle_field;
-    // Accept both standard libogc2 263-line 240p and 262-line 240p (GBI/Swiss), plus 312-line PAL 288p.
-    wire      line_ok    = (line == last_line) || (!progressive && !weave && ((!long_line && line == 10'd261) || (long_line && line == 10'd311)));
+    // Accept 262/263-line NTSC 240p (GBI/Swiss + standard) and 312/313-line PAL 288p regardless of middle_field.
+    wire      line_ok    = (line == last_line) || (!progressive && !weave && ((!long_line && (line == 10'd261 || line == 10'd262)) || (long_line && (line == 10'd311 || line == 10'd312))));
+    wire      good_next  = regular && line_ok && interlaced == weave && fast == progressive && pal == long_line;
     always @(posedge clk54) begin
         last_line <= fast ? (pal ? 10'd624 : 10'd524) : (pal ? 10'd312 : 10'd262) - {9'd0, middle_field};
         if (point) begin
@@ -85,7 +96,7 @@ module cube_port (
                 if (vs_now && !seen_vs) begin
                     seen_vs      <= 1'b1;
                     line         <= 10'd0;
-                    good         <= regular && line_ok && interlaced == weave && fast == progressive && pal == long_line;
+                    good         <= good_next;
                     regular      <= 1'b1;
                     pal          <= long_line;
                     fast         <= progressive;
@@ -93,7 +104,7 @@ module cube_port (
                     middle_field <= middle_now;
                     lower        <= weave && middle_now != long_line;
                     short_240p   <= !long_line && !progressive && !weave && (line == 10'd261);
-                    mode_tog     <= !mode_tog;
+                    if (good_next) mode_tog <= !mode_tog;
                 end else if (line != 10'd1023)
                     line <= line + 10'd1;
             end

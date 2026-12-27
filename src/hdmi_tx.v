@@ -27,6 +27,9 @@ module hdmi_tx #(
     input  wire        tv_range,       // 0: Full 0-255, 1: TV Limited 16-235 (AVI Q field)
     input  wire        aud_32k,        // 0: 48 kHz (N=6144), 1: 32 kHz (N=4096, IEC bits 24+25)
     input  wire        allm,           // 1: send HDMI 2.1 HF-VSIF ALLM (0x81) every frame
+    input  wire        avmute,         // 1: send HDMI GCP (0x03) SET_AVMUTE; 2-frame CLEAR_AVMUTE on fall
+    input  wire        aud_flush,      // 1-clk pulse: reset audio pairing & IEC frame counter
+    input  wire        v_neg,          // 1: active-low VSync (CVT-RB +H/-V for 1920x1440)
     output reg  [11:0] x,
     output reg  [10:0] y,
     output reg  [11:0] x_ext /* synthesis syn_preserve = 1 */,
@@ -62,17 +65,18 @@ module hdmi_tx #(
     reg        tv_range_t /* synthesis syn_preserve = 1 */;
     reg        aud_32k_t  /* synthesis syn_preserve = 1 */;
     reg        allm_t     /* synthesis syn_preserve = 1 */;
+    reg        avmute_t   /* synthesis syn_preserve = 1 */;
+    reg        v_neg_t    /* synthesis syn_preserve = 1 */;
     // Local registered restart/reset cuts cross-module fanout into x_ext/aud_fifo CE/RESET.
     reg        restart_r /* synthesis syn_preserve = 1 */;
     reg        rst_aud   /* synthesis syn_preserve = 1 */;
-    // Defer restart if currently inside a Data Island so packets are never truncated,
-    // and track elapsed pixel clocks so the restarted line lands at the exact 0-clock phase.
+    // Defer restart if currently inside a Data Island or video guard/preamble so packets/guards never tear.
     reg        restart_pend;
     reg [5:0]  restart_delay;
     reg        do_restart_r   /* synthesis syn_preserve = 1 */ = 1'b0;
     reg        do_restart_ext /* synthesis syn_preserve = 1 */ = 1'b0;
     wire       in_island_zone = island_pre || island_guard || island;
-    wire       restart_fire   = (restart_r || restart_pend) && !in_island_zone && !do_restart_r;
+    wire       restart_fire   = (restart_r || restart_pend) && !in_island_zone && !video_pre && !video_guard && !do_restart_r;
     // Local registered reset/restart decouples global reset from stage 2, island & x/y regs.
     reg        rst_tx   /* synthesis syn_preserve = 1 */;
     reg        rst_tx_i /* synthesis syn_preserve = 1 */;
@@ -123,6 +127,8 @@ module hdmi_tx #(
         tv_range_t <= tv_range;
         aud_32k_t  <= aud_32k;
         allm_t     <= allm;
+        avmute_t   <= avmute;
+        v_neg_t    <= v_neg;
         restart_r  <= restart;
         rst_aud    <= reset;
         do_restart_r   <= restart_fire;
@@ -140,8 +146,8 @@ module hdmi_tx #(
             restart_pend  <= 1'b1;
             if (even_pos && !(&restart_delay)) restart_delay <= restart_delay + 6'd1;
         end
-        rst_tx     <= reset || restart_fire;
-        rst_tx_i   <= reset || restart_fire;
+        rst_tx     <= reset || restart_fire || do_restart_r;
+        rst_tx_i   <= reset || restart_fire || do_restart_r;
         rst_pos    <= reset;
         rst_ext    <= reset;
         half_pos   <= half;
@@ -295,9 +301,16 @@ module hdmi_tx #(
     reg        strobe_r;
     reg [15:0] left_r, right_r;
     reg [15:0] l_first, r_first;
-    reg [63:0] aud_fifo [0:3] /* synthesis syn_ramstyle = "registers" */;
-    reg [63:0] fifo_wdata;
-    reg        fifo_we;
+    // Split into 4x16-bit register banks with independent syn_preserve write enables (4x lower CE fanout).
+    reg [15:0] aud_f0 [0:3] /* synthesis syn_ramstyle = "registers" */;
+    reg [15:0] aud_f1 [0:3] /* synthesis syn_ramstyle = "registers" */;
+    reg [15:0] aud_f2 [0:3] /* synthesis syn_ramstyle = "registers" */;
+    reg [15:0] aud_f3 [0:3] /* synthesis syn_ramstyle = "registers" */;
+    reg [15:0] fifo_w0, fifo_w1, fifo_w2, fifo_w3;
+    reg        fifo_we0 /* synthesis syn_preserve = 1 */;
+    reg        fifo_we1 /* synthesis syn_preserve = 1 */;
+    reg        fifo_we2 /* synthesis syn_preserve = 1 */;
+    reg        fifo_we3 /* synthesis syn_preserve = 1 */;
     reg [1:0]  wr_ptr, rd_ptr, head_settle;
     reg [2:0]  aud_count;
     reg [15:0] l0, r0, l1, r1;
@@ -305,33 +318,47 @@ module hdmi_tx #(
     wire       fifo_push = strobe_r && second;
     wire       fifo_pop  = prepare && pair_ready;
     always @(posedge clk) begin
-        strobe_r   <= sample_strobe;
-        left_r     <= left;
-        right_r    <= right;
-        fifo_we    <= fifo_push && !aud_count[2] && !rst_aud;
-        fifo_wdata <= {l_first, r_first, left_r, right_r};
+        strobe_r <= sample_strobe;
+        left_r   <= left;
+        right_r  <= right;
+        fifo_we0 <= fifo_push && !aud_count[2] && !rst_aud;
+        fifo_we1 <= fifo_push && !aud_count[2] && !rst_aud;
+        fifo_we2 <= fifo_push && !aud_count[2] && !rst_aud;
+        fifo_we3 <= fifo_push && !aud_count[2] && !rst_aud;
+        fifo_w0  <= l_first;
+        fifo_w1  <= r_first;
+        fifo_w2  <= left_r;
+        fifo_w3  <= right_r;
         // Keep data registers outside rst_aud so reset never drives 64+ data-FF CE pins.
         if (strobe_r && !second) begin
             l_first <= left_r;
             r_first <= right_r;
         end
-        if (fifo_we)
-            aud_fifo[wr_ptr] <= fifo_wdata;
-        {l0, r0, l1, r1} <= aud_fifo[rd_ptr];
+        if (fifo_we0) aud_f0[wr_ptr] <= fifo_w0;
+        if (fifo_we1) aud_f1[wr_ptr] <= fifo_w1;
+        if (fifo_we2) aud_f2[wr_ptr] <= fifo_w2;
+        if (fifo_we3) aud_f3[wr_ptr] <= fifo_w3;
+        l0 <= aud_f0[rd_ptr];
+        r0 <= aud_f1[rd_ptr];
+        l1 <= aud_f2[rd_ptr];
+        r1 <= aud_f3[rd_ptr];
         if (rst_aud) begin
             second <= 1'b0; wr_ptr <= 2'd0; rd_ptr <= 2'd0; aud_count <= 3'd0;
-            head_settle <= 2'd0; pair_ready <= 1'b0; fifo_we <= 1'b0;
+            head_settle <= 2'd0; pair_ready <= 1'b0;
+            fifo_we0 <= 1'b0; fifo_we1 <= 1'b0; fifo_we2 <= 1'b0; fifo_we3 <= 1'b0;
         end else begin
-            if (strobe_r)
+            if (aud_flush)
+                second <= 1'b0;
+            else if (strobe_r)
                 second <= !second;
-            if (fifo_we) wr_ptr <= wr_ptr + 2'd1;
+            if (fifo_we0) wr_ptr <= wr_ptr + 2'd1;
             if (fifo_pop) rd_ptr <= rd_ptr + 2'd1;
-            case ({fifo_we, fifo_pop})
+            case ({fifo_we0, fifo_pop})
                 2'b10:   aud_count <= aud_count + 3'd1;
                 2'b01:   aud_count <= aud_count - 3'd1;
                 default: ;
             endcase
-            if (fifo_pop || (fifo_we && aud_count == 3'd0))
+            if (fifo_pop || (fifo_we0 && aud_count == 3'd0))
                 head_settle <= 2'd2;
             else if (head_settle != 2'd0)
                 head_settle <= head_settle - 2'd1;
@@ -344,7 +371,7 @@ module hdmi_tx #(
     reg       aud_32k_blk;
     reg       status0, status1, block_start, pl0, pr0, pl1, pr1;
     always @(posedge clk) begin
-        if (reset) begin frame <= 7'd0; aud_32k_blk <= 1'b0; end
+        if (reset || aud_flush) begin frame <= 7'd0; aud_32k_blk <= aud_32k_t; end
         else if (loaded && is_sample) begin
             if (frame == 7'd0) aud_32k_blk <= aud_32k_t;
             frame <= frame == 7'd95 ? 7'd0 : frame + 7'd1;
@@ -365,14 +392,22 @@ module hdmi_tx #(
     localparam [55:0] SPD_SB1  = 56'h436e65704f6562;
     localparam [55:0] SPD_SB2  = 56'h494d4448656275;
     localparam [55:0] SPD_SB3  = 56'h00000820202020;
-    // HDMI 2.1 HF-VSIF ALLM (0x81, 5B): PB0=0x7D, OUI=C4-5D-D8, Ver=0x01, ALLM_Mode=1 (0x02).
-    localparam [55:0] ALLM_SB0 = 56'h000201c45dd87d;
+    // HDMI 2.1 HF-VSIF ALLM (0x81, 5B): PB0=0x7D (ON) / 0x7F (OFF), OUI=C4-5D-D8, Ver=0x01, ALLM_Mode=1/0.
+    localparam [55:0] ALLM_SB0     = 56'h000201c45dd87d;
+    localparam [55:0] ALLM_SB0_OFF = 56'h000001c45dd87f;
+    // HDMI 1.4b GCP (0x03): SET_AVMUTE (0x01) / CLEAR_AVMUTE (0x10).
+    localparam [55:0] GCP_SET      = 56'h00000000000001;
+    localparam [55:0] GCP_CLR      = 56'h00000000000010;
     reg [7:0] avi_sum;
     reg [5:0] acr_cnt;
-    reg [7:0] line_no_aud;
-    reg       want_avi_hit, want_snd_hit, want_spd_hit, want_allm_hit;
-    reg       want_clock, want_avi, want_sound, want_spd, want_allm;
-    reg       is_sample, is_clock, is_avi, is_sound, is_spd, is_allm, chosen, loaded, line_new;
+    reg [6:0] line_no_aud;
+    reg       allm_prev, avmute_prev;
+    reg [1:0] allm_clr, avmute_clr;
+    reg       want_avi_hit, want_snd_hit, want_spd_hit, want_allm_hit, want_gcp_hit;
+    reg       want_clock, want_avi, want_sound, want_spd, want_allm, want_gcp;
+    reg       is_sample, is_clock, is_avi, is_sound, is_spd, is_allm, is_gcp, chosen, loaded, line_new;
+    wire [55:0] allm_sb = allm_t ? ALLM_SB0 : ALLM_SB0_OFF;
+    wire [55:0] gcp_sb  = avmute_t ? GCP_SET : GCP_CLR;
     // Replicate load enable across packet sub-registers to slash CE fanout at 178+ MHz.
     reg       chosen_h   /* synthesis syn_preserve = 1 */;
     reg       chosen_s0a /* synthesis syn_preserve = 1 */;
@@ -391,9 +426,9 @@ module hdmi_tx #(
     reg  [7:0]  head_ecc, ecc0, ecc1r, ecc2, ecc3;
     reg  [4:0]  step;
     reg         head_tail, sub_tail;    // now sending the correction bytes
-    // N = 6144 (20'h01800) for 48 kHz, N = 4096 (20'h01000) for 32 kHz: exact 1000 Hz ACR at both rates!
-    wire [19:0] n_eff     = {N[19:12], aud_32k_t ? 1'b0 : N[11], N[10:0]};
-    wire [5:0]  acr_limit = aud_32k_t ? 6'd31 : 6'd47;
+    // N = 6144 (20'h01800) for 48 kHz, N = 4096 (20'h01000) for 32 kHz: switched atomically with IEC CS at frame==0.
+    wire [19:0] n_eff     = {N[19:12], aud_32k_blk ? 1'b0 : N[11], N[10:0]};
+    wire [5:0]  acr_limit = aud_32k_blk ? 6'd31 : 6'd47;
     wire [55:0] clock_sub = {n_eff[7:0], n_eff[15:8], 4'd0, n_eff[19:16], cts[7:0], cts[15:8], 4'd0, cts[19:16], 8'h00};
     always @(posedge clk) begin
         // HDMI 1.4b Auto Game Mode & Underscan: PB1=0x12 (S=10), PB3=0x88/0x84 (ITC=1, Q=10/01), PB5=0x30 (CN=11).
@@ -402,20 +437,28 @@ module hdmi_tx #(
         want_avi_hit  <= y_pkt == 11'd1;
         want_snd_hit  <= y_pkt == 11'd2;
         want_spd_hit  <= y_pkt == 11'd3;
-        want_allm_hit <= (y_pkt == 11'd4) && allm_t;
-        // Exact 1000 Hz ACR rate at ALL resolutions & sample rates, plus silent fallback.
+        want_allm_hit <= (y_pkt == 11'd4) && (allm_t || allm_clr != 2'd0);
+        want_gcp_hit  <= (y_pkt == 11'd0) && (avmute_t || avmute_clr != 2'd0);
+        allm_prev     <= allm_t;
+        avmute_prev   <= avmute_t;
+        // Exact 1000 Hz ACR rate at ALL resolutions & sample rates, plus >=585 Hz silent fallback.
         if (strobe_r) begin
-            line_no_aud <= 8'd0;
+            line_no_aud <= 7'd0;
             if (acr_cnt >= acr_limit) begin acr_cnt <= 6'd0; want_clock <= 1'b1; end
             else acr_cnt <= acr_cnt + 6'd1;
         end else if (line_new) begin
-            if (line_no_aud == 8'd127) begin line_no_aud <= 8'd0; want_clock <= 1'b1; end
-            else line_no_aud <= line_no_aud + 8'd1;
+            if (line_no_aud == 7'd63) begin line_no_aud <= 7'd0; want_clock <= 1'b1; end
+            else line_no_aud <= line_no_aud + 7'd1;
         end
+        if (allm_prev && !allm_t) allm_clr <= 2'd2;
+        else if (line_new && (y_pkt == 11'd4) && allm_clr != 2'd0) allm_clr <= allm_clr - 2'd1;
+        if (avmute_prev && !avmute_t) avmute_clr <= 2'd2;
+        else if (line_new && (y_pkt == 11'd0) && avmute_clr != 2'd0) avmute_clr <= avmute_clr - 2'd1;
         if (line_new && want_avi_hit)  want_avi   <= 1'b1;
         if (line_new && want_snd_hit)  want_sound <= 1'b1;
         if (line_new && want_spd_hit)  want_spd   <= 1'b1;
         if (line_new && want_allm_hit) want_allm  <= 1'b1;
+        if (line_new && want_gcp_hit)  want_gcp   <= 1'b1;
         chosen     <= 1'b0;
         chosen_h   <= 1'b0;
         chosen_s0a <= 1'b0; chosen_s0b <= 1'b0;
@@ -430,65 +473,72 @@ module hdmi_tx #(
             chosen_s2a <= 1'b1; chosen_s2b <= 1'b1;
             chosen_s3a <= 1'b1; chosen_s3b <= 1'b1;
             is_sample <= pair_ready;
-            is_clock  <= !pair_ready && want_clock;
-            is_avi    <= !pair_ready && !want_clock && want_avi;
-            is_sound  <= !pair_ready && !want_clock && !want_avi && want_sound;
-            is_spd    <= !pair_ready && !want_clock && !want_avi && !want_sound && want_spd;
-            is_allm   <= !pair_ready && !want_clock && !want_avi && !want_sound && !want_spd && want_allm;
+            is_gcp    <= !pair_ready && want_gcp;
+            is_clock  <= !pair_ready && !want_gcp && want_clock;
+            is_avi    <= !pair_ready && !want_gcp && !want_clock && want_avi;
+            is_sound  <= !pair_ready && !want_gcp && !want_clock && !want_avi && want_sound;
+            is_spd    <= !pair_ready && !want_gcp && !want_clock && !want_avi && !want_sound && want_spd;
+            is_allm   <= !pair_ready && !want_gcp && !want_clock && !want_avi && !want_sound && !want_spd && want_allm;
         end
         if (chosen) begin
+            if (is_gcp)   want_gcp   <= 1'b0;
             if (is_clock) want_clock <= 1'b0;
             if (is_avi)   want_avi   <= 1'b0;
             if (is_sound) want_sound <= 1'b0;
             if (is_spd)   want_spd   <= 1'b0;
             if (is_allm)  want_allm  <= 1'b0;
         end
-        if (reset) begin {want_clock, want_avi, want_sound, want_spd, want_allm} <= 5'd0; acr_cnt <= 6'd0; line_no_aud <= 8'd0; end
+        if (reset) begin
+            {want_clock, want_avi, want_sound, want_spd, want_allm, want_gcp} <= 6'd0;
+            allm_clr <= 2'd0; avmute_clr <= 2'd0; allm_prev <= 1'b0; avmute_prev <= 1'b0;
+            acr_cnt <= 6'd0; line_no_aud <= 7'd0;
+        end
 
         loaded <= chosen;
         if (chosen_h)
-            head <= is_sample ? {3'b000, block_start, 4'b0000, 8'h03, 8'h02} : is_clock ? 24'h000001
-                  : is_avi ? 24'h0d0282 : is_sound ? 24'h0a0184 : is_spd ? 24'h190183
-                  : is_allm ? 24'h050181 : 24'h000000;
+            head <= is_sample ? {3'b000, block_start, 4'b0000, 8'h03, 8'h02} : is_gcp ? 24'h000003
+                  : is_clock ? 24'h000001 : is_avi ? 24'h0d0282 : is_sound ? 24'h0a0184
+                  : is_spd ? 24'h190183 : is_allm ? 24'h050181 : 24'h000000;
         else if (island_h && even_pkt)
             head <= {1'b0, head[23:1]};
 
         if (chosen_s0a)
-            sub0[27:0] <= is_sample ? {4'h0, l0, 8'h00} : is_clock ? clock_sub[27:0]
+            sub0[27:0] <= is_sample ? {4'h0, l0, 8'h00} : is_gcp ? gcp_sb[27:0] : is_clock ? clock_sub[27:0]
                         : is_avi ? {tv_range_t ? 4'h4 : 4'h8, shape_t, 8'h12, avi_sum}
                         : is_sound ? {12'd0, 8'h01, SND_SUM}
-                        : is_spd ? SPD_SB0[27:0] : is_allm ? ALLM_SB0[27:0] : 28'd0;
+                        : is_spd ? SPD_SB0[27:0] : is_allm ? allm_sb[27:0] : 28'd0;
         else if (island_s0a && even_pkt)
             sub0[27:0] <= {sub0[29:28], sub0[27:2]};
         if (chosen_s0b)
-            sub0[55:28] <= is_sample ? {pr0, status0, 2'b00, pl0, status0, 2'b00, r0, 4'h0} : is_clock ? clock_sub[55:28]
-                         : is_avi ? {8'h00, 8'h30, code_t, 4'h8}
-                         : is_spd ? SPD_SB0[55:28] : is_allm ? ALLM_SB0[55:28] : 28'd0;
+            sub0[55:28] <= is_sample ? {pr0, status0, 2'b00, pl0, status0, 2'b00, r0, 4'h0} : is_gcp ? gcp_sb[55:28]
+                         : is_clock ? clock_sub[55:28] : is_avi ? {8'h00, 8'h30, code_t, 4'h8}
+                         : is_spd ? SPD_SB0[55:28] : is_allm ? allm_sb[55:28] : 28'd0;
         else if (island_s0b && even_pkt)
             sub0[55:28] <= {2'b00, sub0[55:30]};
         if (chosen_s1a)
-            sub1[27:0] <= is_sample ? {4'h0, l1, 8'h00} : is_clock ? clock_sub[27:0] : is_spd ? SPD_SB1[27:0] : 28'd0;
+            sub1[27:0] <= is_sample ? {4'h0, l1, 8'h00} : is_gcp ? gcp_sb[27:0] : is_clock ? clock_sub[27:0]
+                        : is_spd ? SPD_SB1[27:0] : 28'd0;
         else if (island_s1a && even_pkt)
             sub1[27:0] <= {sub1[29:28], sub1[27:2]};
         if (chosen_s1b)
-            sub1[55:28] <= is_sample ? {pr1, status1, 2'b00, pl1, status1, 2'b00, r1, 4'h0} : is_clock ? clock_sub[55:28]
-                         : is_spd ? SPD_SB1[55:28] : 28'd0;
+            sub1[55:28] <= is_sample ? {pr1, status1, 2'b00, pl1, status1, 2'b00, r1, 4'h0} : is_gcp ? gcp_sb[55:28]
+                         : is_clock ? clock_sub[55:28] : is_spd ? SPD_SB1[55:28] : 28'd0;
         else if (island_s1b && even_pkt)
             sub1[55:28] <= {2'b00, sub1[55:30]};
         if (chosen_s2a)
-            sub2[27:0] <= is_clock ? clock_sub[27:0] : is_spd ? SPD_SB2[27:0] : 28'd0;
+            sub2[27:0] <= is_gcp ? gcp_sb[27:0] : is_clock ? clock_sub[27:0] : is_spd ? SPD_SB2[27:0] : 28'd0;
         else if (island_s2a && even_pkt)
             sub2[27:0] <= {sub2[29:28], sub2[27:2]};
         if (chosen_s2b)
-            sub2[55:28] <= is_clock ? clock_sub[55:28] : is_spd ? SPD_SB2[55:28] : 28'd0;
+            sub2[55:28] <= is_gcp ? gcp_sb[55:28] : is_clock ? clock_sub[55:28] : is_spd ? SPD_SB2[55:28] : 28'd0;
         else if (island_s2b && even_pkt)
             sub2[55:28] <= {2'b00, sub2[55:30]};
         if (chosen_s3a)
-            sub3[27:0] <= is_clock ? clock_sub[27:0] : is_spd ? SPD_SB3[27:0] : 28'd0;
+            sub3[27:0] <= is_gcp ? gcp_sb[27:0] : is_clock ? clock_sub[27:0] : is_spd ? SPD_SB3[27:0] : 28'd0;
         else if (island_s3a && even_pkt)
             sub3[27:0] <= {sub3[29:28], sub3[27:2]};
         if (chosen_s3b)
-            sub3[55:28] <= is_clock ? clock_sub[55:28] : is_spd ? SPD_SB3[55:28] : 28'd0;
+            sub3[55:28] <= is_gcp ? gcp_sb[55:28] : is_clock ? clock_sub[55:28] : is_spd ? SPD_SB3[55:28] : 28'd0;
         else if (island_s3b && even_pkt)
             sub3[55:28] <= {2'b00, sub3[55:30]};
 
@@ -517,17 +567,18 @@ module hdmi_tx #(
     reg       sound_on_t /* synthesis syn_preserve = 1 */ = 1'b1;
     reg [2:0] kind;
     reg [3:0] w0, w1, w2;
+    wire      vs_out = v_neg_t ? !vs : vs;
     always @(posedge clk) begin
         // Only change HDMI/DVI sound_on_t outside active Data Island / guard zones to prevent torn packets.
         if (rst_tx || (!in_island_zone && !video_pre && !video_guard))
             sound_on_t <= sound_on;
         kind <= active ? 3'd1 : !sound_on_t ? 3'd0 : island ? 3'd2 : island_guard ? 3'd3 : video_guard ? 3'd4 : 3'd0;
         if (island && sound_on_t) begin
-            w0 <= {!island_first, head_bit, vs, hs};
+            w0 <= {!island_first, head_bit, vs_out, hs};
             w1 <= {b3[0], b2[0], b1[0], b0[0]};
             w2 <= {b3[1], b2[1], b1[1], b0[1]};
         end else begin
-            w0 <= {2'b11, vs, hs};
+            w0 <= {2'b11, vs_out, hs};
             w1 <= {3'b000, sound_on_t && (video_pre || island_pre)};
             w2 <= {3'b000, sound_on_t && island_pre};
         end

@@ -1,0 +1,165 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: 2026 SpiLiam -->
+<!-- SPDX-License-Identifier: CERN-OHL-S-2.0 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OpenCubeHDMI Control Panel</title>
+<style>
+  :root { --bg: #0f0d1a; --card: #19152b; --bd: #4e418a; --ac: #8f7cf5; --tx: #f0eeff; --mu: #9f98c7; --ok: #46e0a0; --err: #ff6b81; }
+  * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, sans-serif; }
+  body { margin: 0; background: var(--bg); color: var(--tx); padding: 20px; }
+  .wrap { max-width: 960px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 18px; }
+  h1 { margin: 0; font-size: 22px; letter-spacing: .5px; }
+  .card { background: var(--card); border: 1px solid var(--bd); border-radius: 12px; padding: 16px; margin-bottom: 14px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
+  label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--mu); text-transform: uppercase; }
+  select, button { background: #231d3d; color: var(--tx); border: 1px solid var(--bd); border-radius: 8px; padding: 8px 10px; font-size: 14px; cursor: pointer; }
+  button:hover, select:hover { border-color: var(--ac); }
+  button.primary { background: #5340b8; border-color: var(--ac); font-weight: 600; }
+  button.danger { background: #5d2334; border-color: #b84260; }
+  .badges { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .badge { padding: 4px 10px; border-radius: 999px; background: #231d3d; border: 1px solid var(--bd); font-size: 12px; }
+  .badge.on { border-color: var(--ok); color: var(--ok); }
+  .vu { display: grid; grid-template-columns: 20px 1fr; gap: 6px; align-items: center; margin-top: 8px; font-size: 12px; }
+  .bar { height: 10px; background: #110e20; border-radius: 6px; overflow: hidden; border: 1px solid var(--bd); }
+  .fill { height: 100%; width: 0%; background: linear-gradient(90deg, #46e0a0, #f5d76e, #ff6b81); transition: width 80ms linear; }
+  pre { margin: 0; font-family: ui-monospace, Consolas, monospace; font-size: 12px; max-height: 150px; overflow: auto; background: #0c0a15; padding: 10px; border-radius: 8px; border: 1px solid var(--bd); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>OpenCubeHDMI</h1>
+      <div style="color:var(--mu);font-size:13px">USB-C WebSerial Control &amp; Telemetry (115200 8N1)</div>
+    </div>
+    <div class="row">
+      <button id="btnConn" class="primary">Connect</button>
+      <button id="btnPoll">Refresh</button>
+      <button id="btnSave" class="primary">Save Flash</button>
+      <button id="btnReset" class="danger">Factory Reset</button>
+    </div>
+  </header>
+
+  <div class="card">
+    <div class="badges">
+      <span id="bMode" class="badge">MODE: --</span>
+      <span id="bLock" class="badge">LOCK: NO</span>
+      <span id="bPad" class="badge">PAD: NO</span>
+      <span id="bAud" class="badge">AUD: NO</span>
+      <span id="bClip" class="badge">CLIP: OK</span>
+    </div>
+    <div class="vu"><span>L</span><div class="bar"><div id="vuL" class="fill"></div></div><span>R</span><div class="bar"><div id="vuR" class="fill"></div></div></div>
+  </div>
+
+  <div class="card grid" id="controls"></div>
+
+  <div class="card">
+    <div class="row" style="margin-bottom:8px">
+      <input id="rawCmd" placeholder="Raw command (e.g. ? or r2)" style="flex:1;background:#231d3d;color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:8px">
+      <button id="btnSend">Send</button>
+    </div>
+    <pre id="log">Not connected. Click Connect to open your Tang Primer 25K USB-C UART port.</pre>
+  </div>
+</div>
+<script>
+const ITEMS = [
+  ['r', 'Resolution', ['720p', '1080p', '1440p']],
+  ['w', 'Aspect', ['4:3', '16:9']],
+  ['e', 'Edges', ['SHARP', 'SMOOTH', 'CRISP']],
+  ['k', 'Scanlines', ['OFF', 'LOW', 'MED', 'HIGH']],
+  ['m', 'CRT Mask', ['OFF', 'GRILLE', 'SLOT', 'SHADOW', 'RGB 3PX', 'LCD GRID']],
+  ['d', 'Deinterlace', ['BOB', 'ELA']],
+  ['v', 'RGB Range', ['FULL', 'TV LIM']],
+  ['b', 'Color Matrix', ['BT.601', 'BT.709']],
+  ['c', 'Color LUT', ['OFF', 'CRT 2.4', 'JP 9300K', 'WARM D55', 'GBA/GBP', 'BOOST', 'VIVID', 'DMG GRN']],
+  ['z', 'Zoom / Crop', ['FIT', 'INT 2X', 'CROP 640', 'CROP 704', 'GBP']],
+  ['h', 'HDMI Mode', ['GAME', 'ALLM', 'DVI']],
+  ['p', 'Test Pattern', ['OFF', 'BARS', 'GRID', 'PLUGE', 'CHECK']],
+  ['a', 'Audio Route', ['STEREO', 'SWAP', 'MONO', 'MUTE']],
+  ['g', 'Audio Gain', ['0 dB', '+3 dB', '+6 dB', '+9 dB', '+12 dB', '-3 dB', '-6 dB', '-12 dB']],
+  ['i', 'Audio I2S', ['GC 0-BCLK', 'Philips 1-BCLK']],
+  ['f', 'Auto Profiles', ['OFF', 'ON']],
+];
+const MODES = ['240p60', '480i60', '480p60', 'NO SIG', '288p50', '576i50', '576p50', 'NO SIG'];
+const KEY_MAP = {R:'r',W:'w',E:'e',S:'k',M:'m',D:'d',T:'v',B:'b',C:'c',Z:'z',H:'h',P:'p',A:'a',G:'g',I:'i',F:'f'};
+const selects = {};
+const ctrl = document.getElementById('controls');
+for (const [cmd, name, opts] of ITEMS) {
+  const lab = document.createElement('label');
+  lab.textContent = name;
+  const sel = document.createElement('select');
+  opts.forEach((t, i) => { const o = document.createElement('option'); o.value = i; o.textContent = t; sel.appendChild(o); });
+  sel.onchange = () => send(`${cmd}${sel.value}`);
+  lab.appendChild(sel);
+  ctrl.appendChild(lab);
+  selects[cmd] = sel;
+}
+
+let port, writer, reader, pollTimer;
+const logEl = document.getElementById('log');
+function log(s) { logEl.textContent = (logEl.textContent + '\n' + s).split('\n').slice(-20).join('\n'); logEl.scrollTop = logEl.scrollHeight; }
+
+async function send(txt) {
+  if (!writer) return log('! not connected');
+  await writer.write(new TextEncoder().encode(txt));
+  log('> ' + txt);
+}
+
+function parseLine(line) {
+  line = line.trim();
+  if (!line) return;
+  log('< ' + line);
+  if (!line.startsWith('OK R')) return;
+  for (const tok of line.slice(3).split(/\s+/)) {
+    const k = tok[0], v = tok.slice(1);
+    if (KEY_MAP[k] && selects[KEY_MAP[k]]) selects[KEY_MAP[k]].value = String(parseInt(v, 10) || 0);
+    if (k === 'V') document.getElementById('bMode').textContent = 'MODE: ' + (MODES[parseInt(v, 10)] || '--');
+    if (k === 'L' && v.length >= 4) {
+      const s = v[0]==='1', p = v[1]==='1', a = v[2]==='1', k32 = v[3]==='1';
+      setBadge('bLock', 'LOCK: ' + (s?'OK':'NO'), s);
+      setBadge('bPad',  'PAD: '  + (p?'OK':'NO'), p);
+      setBadge('bAud',  'AUD: '  + (a?(k32?'32K':'48K'):'NO'), a);
+    }
+    if (k === 'U' && v.length >= 3) {
+      document.getElementById('vuL').style.width = `${Math.round((parseInt(v[0],10)||0) * 100 / 7)}%`;
+      document.getElementById('vuR').style.width = `${Math.round((parseInt(v[1],10)||0) * 100 / 7)}%`;
+      const cl = v[2]==='1';
+      setBadge('bClip', cl ? 'CLIP!' : 'CLIP: OK', !cl);
+    }
+  }
+}
+function setBadge(id, text, on) { const el = document.getElementById(id); el.textContent = text; el.className = 'badge' + (on ? ' on' : ''); }
+
+async function connect() {
+  if (!('serial' in navigator)) return log('! WebSerial requires Chrome or Edge.');
+  port = await navigator.serial.requestPort();
+  await port.open({ baudRate: 115200 });
+  writer = port.writable.getWriter();
+  reader = port.readable.getReader();
+  document.getElementById('btnConn').textContent = 'Connected';
+  log('Connected at 115200 8N1.');
+  send('?');
+  pollTimer = setInterval(() => { if (writer) send('?'); }, 1000);
+  let buf = '';
+  const dec = new TextDecoder();
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value);
+    const lines = buf.split(/\r?\n/);
+    buf = lines.pop();
+    lines.forEach(parseLine);
+  }
+}
+document.getElementById('btnConn').onclick = () => connect().catch(e => log('! ' + e.message));
+document.getElementById('btnPoll').onclick = () => send('?');
+document.getElementById('btnSave').onclick = () => send('s');
+document.getElementById('btnReset').onclick = () => { if (confirm('Restore factory defaults?')) send('X'); };
+document.getElementById('btnSend').onclick = () => { const v = document.getElementById('rawCmd').value.trim(); if (v) send(v); };
+</script>
+</body>
+</html>

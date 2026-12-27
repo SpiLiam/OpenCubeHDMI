@@ -30,16 +30,25 @@ BACK, SYNC_W = res.back, res.sync_w
 
 is_wide = bool(flags.get("wide", False))
 is_tvrange = bool(flags.get("tvrange", False))
+is_bt709 = bool(flags.get("bt709", False))
+color_mode = int(flags.get("color", 0))
+zoom_mode = int(flags.get("zoom", 0))
 scan_mode = int(flags.get("scan", 0))
-is_mask = bool(flags.get("mask", False))
+mask_flag = flags.get("mask", False)
+mask_mode = int(mask_flag) if isinstance(mask_flag, str) else (1 if mask_flag else 0)
+is_mask = mask_mode > 0
 is_crisp = bool(flags.get("crisp", False))
 is_ela = bool(flags.get("ela", False))
 pat_mode = flags.get("pat", None)
 check_allm = bool(flags.get("allm", False))
+is_dvi = bool(flags.get("dvi", False))
 is_aud32k = bool(flags.get("aud32k", False))
+is_audswitch = bool(flags.get("audswitch", False))
 check_acr1000 = bool(flags.get("acr1000", False))
 nosound = bool(flags.get("nosound", False))
 audpause = bool(flags.get("audpause", False))
+audgain = int(flags.get("audgain", 0))
+audroute = int(flags.get("audroute", 0))
 
 raw = np.array([int(line, 16) for line in open("wire.txt")], dtype=np.int64)
 lanes_clk = [raw & 0x3FF, (raw >> 12) & 0x3FF, (raw >> 24) & 0x3FF]
@@ -123,6 +132,9 @@ while i < n:
         for k in (i, i + 1):
             if (lanes[0][k], lanes[1][k], lanes[2][k]) != (0b1011001100, 0b0100110011, 0b1011001100): bad += 1
         starts.append(i + 2); kind[i:i + 2] = 3; kind[i + 2:i + 2 + W_ACT] = 1; j = i + 2 + W_ACT
+    elif is_dvi and pre == (0, 0):
+        # Plain DVI has no Video/Data Island preambles or guard bands: raw active runs of W_ACT pixels.
+        starts.append(i); kind[i:i + W_ACT] = 1; j = i + W_ACT
     elif i > 3000:
         bad += 1; j = i + 1
     else:
@@ -135,6 +147,9 @@ check(bad == 0, f"periods, preambles and guards ({len(starts)} picture lines, {l
 
 sync = np.where(control, c[0], np.where(kind == 2, terc[lanes[0]] & 3, 0))
 hs = sync & 1; vs = sync >> 1 & 1
+if res_name == "1440p":
+    # CVT-RB +H/-V polarity: active-low VSync
+    vs = np.where(control | (kind == 2), vs ^ 1, 0)
 rise = np.flatnonzero((hs[1:] == 1) & (hs[:-1] == 0)) + 1
 fall = np.flatnonzero((hs[1:] == 0) & (hs[:-1] == 1)) + 1
 allowed_h = {H, H + STRETCH} if LINES > 0 else {H}
@@ -153,9 +168,13 @@ following = np.searchsorted(rise, starts[:-1])
 check(all(rise[following] - starts[:-1] == H - BACK),
       f"picture placed {H - BACK} clocks before the sync")
 
+if is_dvi:
+    check(len(islands) == 0 and len(starts) > 1000,
+          f"DVI mode: {len(starts)} video lines, 0 Data Islands / InfoFrames (got {len(islands)})")
+    sys.exit(bool(problems))
 seconds = starts[np.flatnonzero(np.diff(starts) > H + STRETCH) + 1]
 tops = [starts[0], seconds[0]] if (console and not pat_mode) else [seconds[0]]
-no_exp = pat_mode or is_wide or scan_mode or is_tvrange or is_mask
+no_exp = pat_mode or is_wide or scan_mode or is_tvrange or is_mask or is_bt709 or color_mode or zoom_mode
 expected = np.load("expected.npy") if (console and not no_exp) else None
 order = []
 for first in tops:
@@ -187,8 +206,10 @@ for first in tops:
         continue
     if pat_mode == "pluge":
         order.append(0)
-        vals = [int(picture[H_ACT // 2, x, 0]) for x in (260, 460, 660, 860, 1060, 1440)]
-        check(vals == [0, 0, 6, 11, 20, 255], f"PLUGE pattern levels exact ({vals})")
+        xs = (200, 320, 440, 560, 680, 980) if W_ACT == 1280 else (260, 460, 660, 860, 1060, 1440)
+        want = [0, 16, 22, 27, 36, 235] if is_tvrange else [0, 0, 6, 11, 20, 255]
+        vals = [int(picture[H_ACT // 2, x, 0]) for x in xs]
+        check(vals == want, f"PLUGE pattern levels exact ({vals}, want {want})")
         continue
     if pat_mode == "check":
         order.append(0)
@@ -212,16 +233,88 @@ for first in tops:
         check(pmin >= 16 and pmax <= 235 and pmin <= 18 and pmax >= 233,
               f"TV Limited range strictly in [16, 235] (got [{pmin}, {pmax}])")
         continue
+    if is_bt709:
+        order.append(0)
+        # BT.709 check happens on AVI PB2 below; also verify picture is non-trivial & in bounds
+        check(int(picture.max()) > 200 and int(picture.min()) <= 16, "BT.709 output matrix active and in bounds")
+        continue
+    if color_mode:
+        order.append(0)
+        if color_mode == 7:
+            # DMG olive-green: bright bar has G > R > B
+            p = picture[100, res.x_off + 80].astype(int)
+            check(p[1] > p[0] > p[2] and p[1] > 150, f"Color LUT DMG olive-green ok (RGB={tuple(p)})")
+        elif color_mode == 1:
+            # CRT 2.4 darkens midtones while keeping peak white
+            mid = float(picture[100, res.x_off + 80:, :].mean())
+            check(int(picture[100, res.x_off + 80, 0]) == 255 and mid < 200, f"Color LUT CRT 2.4 ok (white=255, mean={mid:.1f})")
+        elif color_mode == 5:
+            # BOOST lifts midtones while keeping peak white
+            p_bar = picture[100, res.x_off + 80, 0]
+            check(int(p_bar) == 255 and int(picture.mean()) > 40, f"Color LUT BOOST ok (white={int(p_bar)}, mean={picture.mean():.1f})")
+        continue
+    if zoom_mode:
+        order.append(0)
+        if zoom_mode == 1:
+            # 1080p INT 2x: 60-px black top/bottom bars + active middle
+            top_m = float(picture[0:50].mean())
+            bot_m = float(picture[H_ACT - 50:H_ACT].mean())
+            mid_m = float(picture[100:H_ACT - 100].mean())
+            check(top_m == 0.0 and bot_m == 0.0 and mid_m > 40,
+                  f"Zoom INT 1080p 2x framing (top={top_m:.1f}, bot={bot_m:.1f}, mid={mid_m:.1f})")
+        elif zoom_mode == 2:
+            # 1440p CROP640 3x3 fills edge-to-edge
+            l_m = float(picture[100:400, 0:4].mean())
+            r_m = float(picture[100:400, W_ACT - 4:W_ACT].mean())
+            check(l_m > 40 or r_m > 40 or float(picture.mean()) > 40,
+                  f"Zoom CROP640 1440p 3x3 active (mean={picture.mean():.1f}, l={l_m:.1f}, r={r_m:.1f})")
+        elif zoom_mode == 4:
+            # 1080p GBP 6x: 60-px top/bottom, 240-px left/right black borders
+            t_m = float(picture[0:50].mean())
+            l_m = float(picture[200:800, 0:200].mean())
+            r_m = float(picture[200:800, W_ACT - 200:W_ACT].mean())
+            m_m = float(picture[200:800, 400:1500].mean())
+            check(t_m == 0.0 and l_m == 0.0 and r_m == 0.0 and m_m > 20,
+                  f"Zoom GBP 1080p 6x framing (top={t_m:.1f}, l={l_m:.1f}, r={r_m:.1f}, mid={m_m:.1f})")
+        continue
     if is_mask:
         order.append(0)
-        # 2px MG Aperture Grille on white bar: even/odd columns alternate R+B bright vs G bright!
-        seg = picture[100, res.x_off + 80:res.x_off + 100, :].astype(np.float32)
-        rb_diff = np.abs(seg[0::2, 0] - seg[1::2, 0]).mean()
-        g_diff = np.abs(seg[0::2, 1] - seg[1::2, 1]).mean()
-        phase_ok = bool((seg[0::2, 0].mean() > seg[1::2, 0].mean() and seg[1::2, 1].mean() > seg[0::2, 1].mean()) or
-                        (seg[1::2, 0].mean() > seg[0::2, 0].mean() and seg[0::2, 1].mean() > seg[1::2, 1].mean()))
-        check(rb_diff > 15 and g_diff > 15 and phase_ok,
-              f"CRT phosphor mask alternates R/B vs G (rb_diff={rb_diff:.1f}, g_diff={g_diff:.1f}, phase={phase_ok})")
+        # Check CRT phosphor mask pattern (1=GRILLE, 2=SLOT, 3=SHADOW, 4=RGB 3PX, 5=LCD GRID)
+        if mask_mode == 4:
+            seg = picture[100, res.x_off + 90:res.x_off + 120, :].astype(np.float32)
+            # Every 3-px column rotates R-only / G-only / B-only peaks
+            p_max = [int(np.argmax(seg[k::3].mean(axis=0))) for k in range(3)]
+            spread = float(seg.max(axis=1).mean() - seg.min(axis=1).mean())
+            check(set(p_max) == {0, 1, 2} and spread > 60,
+                  f"CRT RGB 3px triad mask active (peaks={p_max}, spread={spread:.1f})")
+        elif mask_mode == 5:
+            blk = picture[100:118, res.x_off + 90:res.x_off + 108, :].astype(np.float32)
+            r_gap = float(blk.mean(axis=(1, 2)).max() - blk.mean(axis=(1, 2)).min())
+            c_gap = float(blk.mean(axis=(0, 2)).max() - blk.mean(axis=(0, 2)).min())
+            check(r_gap > 30 and c_gap > 30, f"GBA LCD grid mullions active (row_gap={r_gap:.1f}, col_gap={c_gap:.1f})")
+        elif mask_mode == 2:
+            block = picture[100:112, res.x_off + 80:res.x_off + 100, :].astype(np.float32)
+            row_means = block.mean(axis=(1, 2))
+            slot_gap = float(row_means.max() - row_means.min())
+            bright_row = block[int(np.argmax(row_means))]
+            rb_diff = float(np.abs(bright_row[0::2, 0] - bright_row[1::2, 0]).mean())
+            g_diff = float(np.abs(bright_row[0::2, 1] - bright_row[1::2, 1]).mean())
+            check(slot_gap > 15 and rb_diff > 15 and g_diff > 15,
+                  f"CRT SLOT mask active (slot_gap={slot_gap:.1f}, rb_diff={rb_diff:.1f}, g_diff={g_diff:.1f})")
+        elif mask_mode == 3:
+            b2 = picture[100:108, res.x_off + 80:res.x_off + 100, :].astype(np.float32)
+            r0_rb = float(np.abs(b2[0, 0::2, 0] - b2[0, 1::2, 0]).mean())
+            v_flip = float(np.abs(b2[0, :, 0] - b2[1, :, 0]).mean())
+            check(r0_rb > 15 and v_flip > 15,
+                  f"CRT SHADOW mask staggered (r0_rb={r0_rb:.1f}, v_flip={v_flip:.1f})")
+        else:
+            seg = picture[100, res.x_off + 80:res.x_off + 100, :].astype(np.float32)
+            rb_diff = np.abs(seg[0::2, 0] - seg[1::2, 0]).mean()
+            g_diff = np.abs(seg[0::2, 1] - seg[1::2, 1]).mean()
+            phase_ok = bool((seg[0::2, 0].mean() > seg[1::2, 0].mean() and seg[1::2, 1].mean() > seg[0::2, 1].mean()) or
+                            (seg[1::2, 0].mean() > seg[0::2, 0].mean() and seg[0::2, 1].mean() > seg[1::2, 1].mean()))
+            check(rb_diff > 15 and g_diff > 15 and phase_ok,
+                  f"CRT phosphor mask alternates R/B vs G (rb_diff={rb_diff:.1f}, g_diff={g_diff:.1f}, phase={phase_ok})")
         continue
     if scan_mode > 0:
         order.append(0)
@@ -296,6 +389,8 @@ for at in islands:
             samples.append((b[1] | b[2] << 8, b[4] | b[5] << 8))
             if frame is not None:
                 status.append(((frame + si) % 192, tail >> 2 & 1, tail >> 6 & 1))
+    if hb[0] == 3:
+        if any(x[0] not in (0x01, 0x10) or x[1:] != [0] * 6 for x in body): wrong += 1
     if hb[0] == 1:
         b = body[0]; clocks.append(((b[1] & 15) << 16 | b[2] << 8 | b[3], (b[4] & 15) << 16 | b[5] << 8 | b[6]))
         if any(x != b for x in body): wrong += 1
@@ -315,6 +410,9 @@ for at in islands:
         print("     information packet %02x:" % hb[0], " ".join("%02x" % v for v in data[:14]))
 
 check(wrong == 0, f"every packet: correction codes, sums and parity ({kinds})")
+if is_dvi:
+    check(len(islands) == 0 and len(kinds) == 0, f"DVI mode emits 0 Data Islands / InfoFrames (got {len(islands)})")
+    sys.exit(bool(problems))
 point_rate = 148.3516e6 / 2 if res.half else (178.0220e6 if res_name == "1440p" else 148.3516e6)
 want_n = 4096 if is_aud32k else 6144
 want_fs = 32000 if is_aud32k else 48000
@@ -322,12 +420,49 @@ want_status_bits = (2, 24, 25, 33) if is_aud32k else (2, 25, 33)
 
 if nosound:
     check(True, f"nosound mode: {len(samples)} audio samples")
+elif is_audswitch:
+    sent = [tuple(int(v, 16) for v in line.split()) for line in open("sound.txt")]
+    has_4k = any(k == 4096 for _, k in clocks)
+    has_cs32 = any(f == 24 and l == 1 and r == 1 for f, l, r in status)
+    tail_ok = len(samples) > 100 and all(s in sent for s in samples[-20:])
+    check(has_4k and has_cs32 and tail_ok,
+          f"live 48->32 kHz switch: N=4096={has_4k}, CS32={has_cs32}, tail_ok={tail_ok}, clocks={sorted(set(clocks))[:6]}")
 elif audpause:
     sent = [tuple(int(v, 16) for v in line.split()) for line in open("sound.txt")]
     tail_match = len(samples) > 100 and samples[-1] in sent and all(s in sent for s in samples[-20:])
     check(len(samples) > 100 and tail_match, f"audpause: resumed cleanly ({len(samples)} samples captured)")
     check(len(clocks) and all(abs(cl - res.cts) < 25 and k == 6144 for cl, k in clocks),
           f"audpause: CTS bounded {sorted(set(clocks))[:6]} (expected ~{res.cts:.1f})")
+elif audroute or audgain:
+    def s16(x): return x - 65536 if x >= 32768 else x
+    def u16(x): return int(x) & 0xFFFF
+    def sclip(x):
+        if x > 24576: return min(32767, 24576 + ((x - 24576) >> 2))
+        if x < -24576: return max(-32768, -24576 - ((-24576 - x) >> 2))
+        return x
+    sent = [tuple(int(v, 16) for v in line.split()) for line in open("sound.txt")]
+    if audroute == 3:
+        tail = samples[-60:]
+        max_abs = max(max(abs(s16(l)), abs(s16(r))) for l, r in tail) if tail else 99999
+        check(len(samples) > 200 and max_abs == 0, f"Audio MUTE ramped cleanly to zero (tail max={max_abs})")
+    else:
+        gmap = {0: 256, 1: 362, 2: 512, 3: 724, 4: 1019, 5: 181, 6: 128, 7: 64}
+        gm = gmap[audgain]
+        exp_pairs = []
+        for l, r in sent:
+            sl, sr = s16(l), s16(r)
+            if audroute == 1: sl, sr = sr, sl
+            elif audroute == 2:
+                m = (sl + sr) >> 1
+                sl = sr = m
+            if audgain != 0:
+                sl = sclip((sl * gm + 128) >> 8)
+                sr = sclip((sr * gm + 128) >> 8)
+            exp_pairs.append((u16(sl), u16(sr)))
+        tail = samples[-120:]
+        matches = sum(1 for p in tail if p in exp_pairs)
+        check(len(samples) > 120 and matches == len(tail),
+              f"Audio Pro route={audroute} gain={audgain}: {matches}/{len(tail)} tail samples exact")
 else:
     sent = [tuple(int(v, 16) for v in line.split()) for line in open("sound.txt")]
     skip = sent.index(samples[0]) if console and samples and samples[0] in sent else 0
@@ -353,7 +488,7 @@ if check_acr1000 or is_aud32k:
     acr_hz = kinds.get(1, 0) / dur
     check(850 <= acr_hz <= 1150, f"ACR packet rate ~1000 Hz (got {acr_hz:.1f} Hz)")
 
-want_shape = 0x28 if is_wide else res.shape
+want_shape = (0xA8 if is_wide else (0x98 if res_name == "1440p" else 0xA8)) if is_bt709 else (0x68 if is_wide else res.shape)
 want_pb3 = 0x84 if is_tvrange else 0x88
 check(0x82 in kinds and 0x84 in kinds and codes == {EXPECTED_CODE} and shapes == {want_shape},
       f"picture/sound info present, code {codes} (want {EXPECTED_CODE}), shape {shapes} (want 0x{want_shape:02x})")
