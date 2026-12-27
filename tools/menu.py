@@ -33,20 +33,28 @@ LEFT_TEXT = {
     10: " TEST",
     11: " OK",
 
-    26: " COLOR",
-    27: " ZOOM",
-    28: " MATRIX",
-    29: " AUDIO",
-    30: " GAIN",
-    31: " I2S",
-    32: " AUTO PROF",
-    33: " SAVE",
-    34: " DEFAULTS",
-    35: " PAGE 1",
+    26: " PRESET",
+    27: " COLOR",
+    28: " ZOOM",
+    29: " MATRIX",
+    30: " AUDIO",
+    31: " GAIN",
+    32: " I2S",
+    33: " AUTO PROF",
+    34: " SAVE",
+    35: " DEFAULTS",
 }
 
 # Bank 0 right-hand 10-char value strings (cols 14..23)
 BANK0_RIGHT = {
+    # PRESET 0..6 (cols 14..23 of rows 1..7, zero overlap with LEFT_TEXT cols 0..13!)
+    1:  "< CUSTOM >",
+    2:  "< HD PURE>",
+    3:  "<HD CRISP>",
+    4:  "< CRT PVM>",
+    5:  "< CRT TV >",
+    6:  "< CRT BVM>",
+    7:  "< GBP LCD>",
     # MASK 4..5 (spare confirm rows)
     17: "< RGB 3PX>",
     18: "< LCD GRD>",

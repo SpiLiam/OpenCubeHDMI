@@ -7,6 +7,14 @@
 
 ![The test picture](docs/test-picture.png)
 
+### One-Click Presets & OSD Showcase (Real-Game Verilator 1080p TMDS)
+
+Simulated from native `1×` (`720×480`) captures of *Mario Kart: Double Dash!!* (pure gameplay) and *The Wind Waker* through the full FPGA pipeline — **[full visual report & 4× comparisons (`docs/PRESETS.md`)](docs/PRESETS.md)**:
+
+| One-Click Presets (`HD PURE` → `CRT BVM`) with 4× Loupe | Live OSD Tour (`PRESET < CRT PVM >`) |
+|---|---|
+| ![Presets demo](docs/presets-demo.gif) | ![OSD tour](docs/osd-tour.gif) |
+
 ### On-Screen Menu (Simulation)
 
 Rendered directly from `src/menu_view.v`, `src/menu_text.v`, and `src/cube.v` blending over the simulated `480p → 1080p` frame:
@@ -53,11 +61,11 @@ The usual open-source HDMI mods for the GameCube output the console's own pictur
 - **2-page OSD, Flash, UART & Zero-Wire Self-Test (`src/menu.v`, `src/menu_view.v`, `src/pad.v`, `src/flash_cfg.v`, `src/uart_bridge.v`, `src/gc_synth.v`):**
   - **2-page 14-row** translucent overlay fitting in the same single `menu_text` + `menu_font` BSRAM pair (`DELAY = 39`):
     - **Page 1:** `SCREEN`, `ASPECT`, `EDGES`, `SCAN`, `MASK`, `DEINT`, `RANGE`, `HDMI`, `TEST`, `OK`.
-    - **Page 2:** `COLOR`, `ZOOM`, `MATRIX`, `AUDIO`, `GAIN`, `I2S`, `AUTO PROF`, `SAVE`, `DEFAULTS`, `BACK`.
+    - **Page 2:** `PRESET` (`CUSTOM` / `HD PURE` / `HD CRISP` / `CRT PVM` / `CRT TV` / `CRT BVM` / `GBP LCD`), `COLOR`, `ZOOM`, `MATRIX`, `AUDIO`, `GAIN`, `I2S`, `AUTO PROF`, `SAVE`, `DEFAULTS`.
     - Live `LOCK`/`PAD`/`AUD:48/32/NO` + stereo VU bargraph glyphs, **2 s mode-change toast HUD** (armed after initial lock), 3 cached **auto-profiles** (`480p/576p`, `480i/576i`, `240p/288p`), frozen atomic `prev_cfg` CDC snapshot, 15 s auto-revert, and 30 s auto-hide.
   - **GCVideo-safe Joybus:** **`L+R+X+Y` 1 s** open/close and **`L+R+X+Y+D-pad`** quick hotkeys (no conflict with Melee / F-Zero GX / Swiss IGR `L+R+Z`), **`L`/`R`/`Z`** page toggle inside OSD, **`0x41` Origin** stick-drift auto-calibration, ±25 % skew tolerance, 4-sample EMI deglitch, disconnect watchdog, and **`S2` at boot / `L+R+X+Y+Start` 3 s** factory reset.
   - **8 MB SPI NOR Flash (`flash_cfg.v`):** dual 4 KB ping-pong sectors (`0x7FE000` / `0x7FF000`), 16-byte append-only log (magic `0xC5`, `{ver, gen}`, 80-bit payload, CRC-16-CCITT, commit sentinel `0x5A`), fast-abort on `0xFF` at boot (`< 20 µs` when empty/unconnected).
-  - **USB-C UART bridge & WebSerial UI (`uart_bridge.v`, `tools/opencube-ui.html`):** 115200 8N1 `?` 66-byte status dump, 2-char live setters, `s` Flash save, `X` factory reset, zero-dependency Chrome/Edge WebSerial UI.
+  - **USB-C UART bridge & WebSerial UI (`uart_bridge.v`, `tools/opencube-ui.html`):** 115200 8N1 `?` 69-byte status dump (incl. `Q<preset>`), 2-char live setters (`q1..q6` one-click presets), `s` Flash save, `X` factory reset, zero-dependency Chrome/Edge WebSerial UI.
   - **Zero-wire real-TV self-test (`gc_synth.v`, `pll_self.v`, `top_selftest.v`):** `50 MHz × 27 / 25 = 54.000 MHz` (0 ppm) feeding synthetic `480p`/`240p`/`480i`/`240p262` + exact mod-3375 48/32 kHz audio NCO.
 
 ### Verified Numbers
@@ -66,13 +74,13 @@ The usual open-source HDMI mods for the GameCube output the console's own pictur
 
 | Metric | Rev A | Rev B |
 |---|---|---|
-| **Max frequency `clk`** *(target `178.017 MHz`)* | **`189.461 MHz`** (`+0.339 ns`) | **`182.878 MHz`** (`+0.149 ns`) |
-| **Max frequency `clk54`** *(target `53.999 MHz`)* | **`130.124 MHz`** | **`109.450 MHz`** |
-| **Timing violations (Setup / Hold / MPW)** | **`0`** (`TNS = 0.000`, MPW `+0.568 ns`) | **`0`** (`TNS = 0.000`, MPW `+0.568 ns`) |
-| **Total Power** | **`303.489 mW`** | **`303.473 mW`** |
+| **Max frequency `clk`** *(target `178.017 MHz`)* | **`178.751 MHz`** (`TNS = 0.000`) | **`179.121 MHz`** (`TNS = 0.000`) |
+| **Max frequency `clk54`** *(target `53.999 MHz`)* | **`109.182 MHz`** | **`108.236 MHz`** |
+| **Timing violations (Setup / Hold)** | **`0`** (`TNS = 0.000`) | **`0`** (`TNS = 0.000`) |
+| **Total Power** | **`303.504 mW`** | **`303.528 mW`** |
 | **BSRAM** *(18 Kb blocks)* | **`29 / 56` (`52 %`)** (`24 SDPB + 5 pROM`, `gowin_add_SDPB = 0`) | **`29 / 56` (`52 %`)** (`24 SDPB + 5 pROM`, `gowin_add_SDPB = 0`) |
 | **DSP** | **`8.5 / 28` (`31 %`)** | **`8.5 / 28` (`31 %`)** |
-| **Logic / Registers** | `7,993 / 23,040` (`35 %`) · `8,299 / 23,280` (`36 %`) · `RAM16 = 0` | `7,994 / 23,040` (`35 %`) · `8,280 / 23,280` (`36 %`) · `RAM16 = 2` |
+| **Logic / Registers** | `8,049 / 23,040` (`35 %`) · `8,330 / 23,280` (`36 %`) · `RAM16 = 0` | `8,140 / 23,040` (`36 %`) · `8,313 / 23,280` (`36 %`) · `RAM16 = 2` |
 
 **Docker simulation suite (`tools/test.sh`, `1,162` `ok`, `0` `BAD`):**
 

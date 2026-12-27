@@ -86,7 +86,7 @@ module cube #(
     );
 
     wire [1:0] resolution54, edge54, scan54, hdmi54, aroute54, menu_offered;
-    wire [2:0] mask54, color54, zoom54, pat54, again54;
+    wire [2:0] mask54, color54, zoom54, pat54, again54, preset54;
     wire [3:0] menu_line, menu_seconds;
     wire       wide54, deint54, tv54, bt709_54, i2s54, aprof54;
     wire       menu_open, menu_asking, menu_page, menu_toast, menu_saved, pad_seen54, cfg_tog54;
@@ -97,7 +97,7 @@ module cube #(
     uart_bridge uart (
         clk54, menu_reset, uart_rx, uart_tx,
         resolution54, wide54, edge54, scan54, mask54, deint54, tv54, bt709_54,
-        color54, zoom54, hdmi54, pat54, aroute54, again54, i2s54, aprof54,
+        color54, zoom54, hdmi54, pat54, aroute54, again54, i2s54, aprof54, preset54,
         {pal, fast, interlaced}, shown_s54[1], pad_seen54, aud_act_s54[1], aud_32k_s54[1],
         vu_l_54, vu_r_54, vu_clip_54,
         uart_cmd_stb, uart_cmd_id, uart_cmd_val
@@ -114,7 +114,7 @@ module cube #(
         flash_load_valid, flash_load_data, flash_save_done,
         uart_cmd_stb, uart_cmd_id, uart_cmd_val,
         resolution54, wide54, edge54, scan54, mask54, deint54, tv54, bt709_54,
-        color54, zoom54, hdmi54, pat54, aroute54, again54, i2s54, aprof54,
+        color54, zoom54, hdmi54, pat54, aroute54, again54, i2s54, aprof54, preset54,
         menu_open, menu_asking, menu_page, menu_toast, menu_saved,
         menu_line, menu_offered, menu_seconds, pad_seen54,
         flash_save_req, flash_save_data, cfg_tog54
@@ -124,7 +124,7 @@ module cube #(
     // ------------------------------------------------------------ atomic toggle CDC (clk54 -> clk)
     reg [2:0] cfg_sync, mode_sync;
     reg [1:0] res_in, res_prev, edge_c, scan_c, hdmi_c, aroute_c, menu_offered_c;
-    reg [2:0] mask_c, color_c, zoom_c, pat_c, again_c;
+    reg [2:0] mask_c, color_c, zoom_c, pat_c, again_c, preset_c;
     reg [3:0] menu_line_c, menu_seconds_c;
     reg       wide_c, deint_c, tv_c, bt709_c, i2s_c, aprof_c;
     reg       menu_open_c, menu_asking_c, menu_page_c, menu_toast_c, menu_saved_c, pad_seen_c;
@@ -153,6 +153,7 @@ module cube #(
             again_c        <= again54;
             i2s_c          <= i2s54;
             aprof_c        <= aprof54;
+            preset_c       <= preset54;
             menu_open_c    <= menu_open;
             menu_asking_c  <= menu_asking;
             menu_page_c    <= menu_page;
@@ -191,6 +192,7 @@ module cube #(
                 again_c        <= again54;
                 i2s_c          <= i2s54;
                 aprof_c        <= aprof54;
+                preset_c       <= preset54;
                 menu_open_c    <= menu_open;
                 menu_asking_c  <= menu_asking;
                 menu_page_c    <= menu_page;
@@ -244,7 +246,7 @@ module cube #(
         menu_open_c, menu_asking_c, menu_page_c, menu_toast_c, menu_saved_c,
         menu_line_c, menu_offered_c,
         wide_c, edge_c, scan_c, mask_c, deint_c, tv_c, bt709_c, color_c, zoom_c,
-        hdmi_c, pat_c, aroute_c, again_c, i2s_c, aprof_c, menu_seconds_c,
+        hdmi_c, pat_c, aroute_c, again_c, i2s_c, aprof_c, preset_c, menu_seconds_c,
         pal_c, fast_c, interlaced_c, shown, pad_seen_c, aud_active, aud_32k, vu_l, vu_r,
         menu_framed, menu_ink, menu_kind
     );

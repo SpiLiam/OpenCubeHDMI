@@ -16,7 +16,7 @@ module bench_menu;
     reg [2:0] input_mode = 3'b010;
     reg       shown_54 = 1'b1;
     wire [1:0] res, edge_mode, scan_mode, hdmi_mode, aud_route, offered;
-    wire [2:0] mask_mode, color_prof, zoom_mode, test_pat, aud_gain;
+    wire [2:0] mask_mode, color_prof, zoom_mode, test_pat, aud_gain, preset;
     wire [3:0] line, seconds;
     wire       wide, deint_ela, tv_range, bt709, i2s_delay, auto_prof;
     wire       open, asking, page, toast, flash_saved, pad_seen, cfg_tog;
@@ -32,7 +32,7 @@ module bench_menu;
         1'b0, 80'd0, 1'b0,
         1'b0, 8'd0, 4'd0,
         res, wide, edge_mode, scan_mode, mask_mode, deint_ela, tv_range, bt709,
-        color_prof, zoom_mode, hdmi_mode, test_pat, aud_route, aud_gain, i2s_delay, auto_prof,
+        color_prof, zoom_mode, hdmi_mode, test_pat, aud_route, aud_gain, i2s_delay, auto_prof, preset,
         open, asking, page, toast, flash_saved, line, offered, seconds, pad_seen,
         flash_save_req, flash_save_data, cfg_tog
     );
@@ -95,7 +95,7 @@ module bench_menu;
         clk, half, h_active, v_active, vx, vy,
         mv_open, mv_asking, mv_page, mv_toast, mv_saved, mv_line, mv_offered,
         1'b0, 2'd0, 2'd0, 3'd0, 1'b1, 1'b0, 1'b0, 3'd0, 3'd0,
-        2'd0, 3'd0, 2'd0, 3'd0, 1'b0, 1'b0, mv_sec,
+        2'd0, 3'd0, 2'd0, 3'd0, 1'b0, 1'b0, 3'd0, mv_sec,
         1'b0, 1'b1, 1'b0, 1'b1, 1'b1, mv_aud, mv_32k, mv_vul, mv_vur,
         framed, ink, kind
     );
@@ -226,31 +226,35 @@ module bench_menu;
         repeat (2000) @(posedge clk);
         check(line == 4'd7 && pad_seen == 1'b1, "2-clock EMI glitch rejected");
 
-        // 6b. Switch to Page 1 with R (16'h0020) and verify Page 1 controls + SAVE + BACK
+        // 6b. Switch to Page 1 with R (16'h0020) and verify PRESET 1-click + manual CUSTOM + COLOR..SAVE + R back
         send_poll(16'h0020); send_poll(16'h0000);
-        check(page == 1'b1 && line == 4'd0, "R switches OSD to Page 1 line 0");
-        send_poll(16'h0100); send_poll(16'h0000); // COLOR -> 1
-        send_poll(16'h0004); send_poll(16'h0000); // line 1 ZOOM
+        check(page == 1'b1 && line == 4'd0, "R switches OSD to Page 1 line 0 (PRESET)");
+        send_poll(16'h0100); send_poll(16'h0000); // PRESET -> 1 (HD PURE)
+        send_poll(16'h0100); send_poll(16'h0000); // PRESET -> 2 (HD CRISP)
+        send_poll(16'h0100); send_poll(16'h0000); // PRESET -> 3 (CRT PVM)
+        check(preset == 3'd3 && edge_mode == 2'd2 && scan_mode == 2'd2 && mask_mode == 3'd1 && color_prof == 3'd1,
+              "PRESET 3 (CRT PVM) applies edge=CRISP, scan=MED, mask=GRILLE, color=CRT2.4 in 1 click");
+        send_poll(16'h0004); send_poll(16'h0000); // line 1 COLOR
+        send_poll(16'h0100); send_poll(16'h0000); // COLOR -> 2 (resets preset to 0 CUSTOM)
+        send_poll(16'h0004); send_poll(16'h0000); // line 2 ZOOM
         send_poll(16'h0100); send_poll(16'h0000); // ZOOM -> 1
-        send_poll(16'h0004); send_poll(16'h0000); // line 2 MATRIX
+        send_poll(16'h0004); send_poll(16'h0000); // line 3 MATRIX
         send_poll(16'h0100); send_poll(16'h0000); // MATRIX -> BT.709
-        send_poll(16'h0004); send_poll(16'h0000); // line 3 AUDIO
+        send_poll(16'h0004); send_poll(16'h0000); // line 4 AUDIO
         send_poll(16'h0100); send_poll(16'h0000); // AUDIO -> SWAP
-        send_poll(16'h0004); send_poll(16'h0000); // line 4 GAIN
+        send_poll(16'h0004); send_poll(16'h0000); // line 5 GAIN
         send_poll(16'h0100); send_poll(16'h0000); // GAIN -> +3 dB
-        send_poll(16'h0004); send_poll(16'h0000); // line 5 I2S
+        send_poll(16'h0004); send_poll(16'h0000); // line 6 I2S
         send_poll(16'h0100); send_poll(16'h0000); // I2S -> 1
-        send_poll(16'h0004); send_poll(16'h0000); // line 6 AUTO PROF
+        send_poll(16'h0004); send_poll(16'h0000); // line 7 AUTO PROF
         send_poll(16'h0100); send_poll(16'h0000); // AUTO PROF -> 1
-        send_poll(16'h0004); send_poll(16'h0000); // line 7 SAVE
+        send_poll(16'h0004); send_poll(16'h0000); // line 8 SAVE
         send_poll(16'h0100); send_poll(16'h0000); // trigger Flash save
-        check(color_prof == 3'd1 && zoom_mode == 3'd1 && bt709 == 1'b1 && aud_route == 2'd1
+        check(preset == 3'd0 && color_prof == 3'd2 && zoom_mode == 3'd1 && bt709 == 1'b1 && aud_route == 2'd1
               && aud_gain == 3'd1 && i2s_delay == 1'b1 && auto_prof == 1'b1 && saw_save_req && flash_saved,
-              "Page 1 controls COLOR/ZOOM/MATRIX/AUDIO/GAIN/I2S/AUTO_PROF/SAVE");
-        send_poll(16'h0004); send_poll(16'h0000); // line 8 DEFAULTS
-        send_poll(16'h0004); send_poll(16'h0000); // line 9 BACK
-        send_poll(16'h0100); send_poll(16'h0000); // return to Page 0
-        check(page == 1'b0 && line == 4'd0, "Page 1 BACK returns to Page 0 line 0");
+              "Page 1 manual tweak resets CUSTOM + controls COLOR/ZOOM/MATRIX/AUDIO/GAIN/I2S/AUTO_PROF/SAVE");
+        send_poll(16'h0020); send_poll(16'h0000); // R toggles back to Page 0
+        check(page == 1'b0 && line == 4'd0, "R toggles Page 1 back to Page 0 line 0");
 
         // 7. 30s OSD inactivity auto-hide
         repeat (SECOND * 31) @(posedge clk);

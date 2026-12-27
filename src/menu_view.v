@@ -31,6 +31,7 @@ module menu_view #(
     input  wire [2:0]  aud_gain,
     input  wire        i2s_delay,
     input  wire        auto_prof,
+    input  wire [2:0]  preset,
     input  wire [3:0]  seconds,
     input  wire        pal, fast, interlaced, shown,
     input  wire        pad_seen, aud_active, aud_32k,
@@ -38,40 +39,41 @@ module menu_view #(
     output wire        framed, ink,
     output wire [1:0]  kind             // 0: body, 1: header, 2: selected, 3: border
 );
-    reg [43:0] state0 /* synthesis syn_srlstyle = "registers" */;
-    reg [43:0] state  /* synthesis syn_srlstyle = "registers" */;
+    reg [46:0] state0 /* synthesis syn_srlstyle = "registers" */;
+    reg [46:0] state  /* synthesis syn_srlstyle = "registers" */;
     reg [12:0] stat0  /* synthesis syn_srlstyle = "registers" */;
     reg [12:0] stat   /* synthesis syn_srlstyle = "registers" */;
     always @(posedge clk) begin
         state0 <= {open, asking, page, toast, flash_saved, line, offered, wide, edge_mode, scan_mode,
                    mask_mode, deint_ela, tv_range, bt709, color_prof, zoom_mode, hdmi_mode, test_pat,
-                   aud_route, aud_gain, i2s_delay, auto_prof, seconds};
+                   aud_route, aud_gain, i2s_delay, auto_prof, preset, seconds};
         state  <= state0;
         stat0  <= {shown, pal, fast, interlaced, pad_seen, aud_active, aud_32k, vu_l, vu_r};
         stat   <= stat0;
     end
-    wire       open_in     = state[43];
-    wire       asking_in   = state[42];
-    wire       page_in     = state[41];
-    wire       toast_in    = state[40];
-    wire       saved_in    = state[39];
-    wire [3:0] line_in     = state[38:35];
-    wire [1:0] offered_in  = state[34:33];
-    wire       wide_in     = state[32];
-    wire [1:0] edge_in     = state[31:30];
-    wire [1:0] scan_in     = state[29:28];
-    wire [2:0] mask_in     = state[27:25];
-    wire       deint_in    = state[24];
-    wire       tv_in       = state[23];
-    wire       bt709_in    = state[22];
-    wire [2:0] color_in    = state[21:19];
-    wire [2:0] zoom_in     = state[18:16];
-    wire [1:0] hdmi_in     = state[15:14];
-    wire [2:0] pat_in      = state[13:11];
-    wire [1:0] aroute_in   = state[10:9];
-    wire [2:0] again_in    = state[8:6];
-    wire       i2s_in      = state[5];
-    wire       aprof_in    = state[4];
+    wire       open_in     = state[46];
+    wire       asking_in   = state[45];
+    wire       page_in     = state[44];
+    wire       toast_in    = state[43];
+    wire       saved_in    = state[42];
+    wire [3:0] line_in     = state[41:38];
+    wire [1:0] offered_in  = state[37:36];
+    wire       wide_in     = state[35];
+    wire [1:0] edge_in     = state[34:33];
+    wire [1:0] scan_in     = state[32:31];
+    wire [2:0] mask_in     = state[30:28];
+    wire       deint_in    = state[27];
+    wire       tv_in       = state[26];
+    wire       bt709_in    = state[25];
+    wire [2:0] color_in    = state[24:22];
+    wire [2:0] zoom_in     = state[21:19];
+    wire [1:0] hdmi_in     = state[18:17];
+    wire [2:0] pat_in      = state[16:14];
+    wire [1:0] aroute_in   = state[13:12];
+    wire [2:0] again_in    = state[11:9];
+    wire       i2s_in      = state[8];
+    wire       aprof_in    = state[7];
+    wire [2:0] preset_in   = state[6:4];
     wire [3:0] seconds_in  = state[3:0];
 
     wire       s_shown     = stat[12];
@@ -164,16 +166,16 @@ module menu_view #(
                 endcase else case (row_idx)
                     4'd0:  begin left_text <= 6'd14; right_text <= 6'd14; end // Page 1 header [2/2]
                     4'd1:  begin left_text <= 6'd1;  right_text <= mode_row; end
-                    4'd2:  begin left_text <= 6'd26; right_text <= 6'd36 + {3'd0, color_in};  right_bank1 <= 1'b1; if (line_in == 4'd0) row_kind3 <= 2'd2; end
-                    4'd3:  begin left_text <= 6'd27; right_text <= 6'd44 + {3'd0, zoom_in};   right_bank1 <= 1'b1; if (line_in == 4'd1) row_kind3 <= 2'd2; end
-                    4'd4:  begin left_text <= 6'd28; right_text <= bt709_in ? 6'd21 : 6'd19;                       if (line_in == 4'd2) row_kind3 <= 2'd2; end
-                    4'd5:  begin left_text <= 6'd29; right_text <= 6'd49 + {4'd0, aroute_in}; right_bank1 <= 1'b1; if (line_in == 4'd3) row_kind3 <= 2'd2; end
-                    4'd6:  begin left_text <= 6'd30; right_text <= 6'd53 + {3'd0, again_in};  right_bank1 <= 1'b1; if (line_in == 4'd4) row_kind3 <= 2'd2; end
-                    4'd7:  begin left_text <= 6'd31; right_text <= 6'd61 + {5'd0, i2s_in};    right_bank1 <= 1'b1; if (line_in == 4'd5) row_kind3 <= 2'd2; end
-                    4'd8:  begin left_text <= 6'd32; right_text <= aprof_in ? 6'd23 : 6'd48;                       if (line_in == 4'd6) row_kind3 <= 2'd2; end
-                    4'd9:  begin left_text <= 6'd33; right_text <= saved_in ? 6'd31 : 6'd25;                       if (line_in == 4'd7) row_kind3 <= 2'd2; end
-                    4'd10: begin left_text <= 6'd34; right_text <= 6'd63;                                          if (line_in == 4'd8) row_kind3 <= 2'd2; end
-                    4'd11: begin left_text <= 6'd35; right_text <= 6'd63;                     right_bank1 <= 1'b1; if (line_in == 4'd9) row_kind3 <= 2'd2; end
+                    4'd2:  begin left_text <= 6'd26; right_text <= 6'd1 + {3'd0, preset_in};                       if (line_in == 4'd0) row_kind3 <= 2'd2; end
+                    4'd3:  begin left_text <= 6'd27; right_text <= 6'd36 + {3'd0, color_in};  right_bank1 <= 1'b1; if (line_in == 4'd1) row_kind3 <= 2'd2; end
+                    4'd4:  begin left_text <= 6'd28; right_text <= 6'd44 + {3'd0, zoom_in};   right_bank1 <= 1'b1; if (line_in == 4'd2) row_kind3 <= 2'd2; end
+                    4'd5:  begin left_text <= 6'd29; right_text <= bt709_in ? 6'd21 : 6'd19;                       if (line_in == 4'd3) row_kind3 <= 2'd2; end
+                    4'd6:  begin left_text <= 6'd30; right_text <= 6'd49 + {4'd0, aroute_in}; right_bank1 <= 1'b1; if (line_in == 4'd4) row_kind3 <= 2'd2; end
+                    4'd7:  begin left_text <= 6'd31; right_text <= 6'd53 + {3'd0, again_in};  right_bank1 <= 1'b1; if (line_in == 4'd5) row_kind3 <= 2'd2; end
+                    4'd8:  begin left_text <= 6'd32; right_text <= 6'd61 + {5'd0, i2s_in};    right_bank1 <= 1'b1; if (line_in == 4'd6) row_kind3 <= 2'd2; end
+                    4'd9:  begin left_text <= 6'd33; right_text <= aprof_in ? 6'd23 : 6'd48;                       if (line_in == 4'd7) row_kind3 <= 2'd2; end
+                    4'd10: begin left_text <= 6'd34; right_text <= saved_in ? 6'd31 : 6'd25;                       if (line_in == 4'd8) row_kind3 <= 2'd2; end
+                    4'd11: begin left_text <= 6'd35; right_text <= 6'd63;                                          if (line_in == 4'd9) row_kind3 <= 2'd2; end
                     4'd13: begin left_text <= 6'd15; right_text <= 6'd15; end // Page 1 footer
                     default: ;
                 endcase

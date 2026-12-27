@@ -56,6 +56,7 @@ module menu #(
     output wire [2:0]  aud_gain,
     output wire        i2s_delay,
     output wire        auto_prof,
+    output wire [2:0]  preset,
     output wire        open,
     output wire        asking,
     output wire        page,
@@ -99,7 +100,7 @@ module menu #(
 
     // Internal working regs (never exported directly to clk domain -> zero CDC tearing!).
     reg [1:0]  res_r, edge_r, scan_r, hdmi_r, aroute_r, offered_r;
-    reg [2:0]  mask_r, color_r, zoom_r, pat_r, again_r;
+    reg [2:0]  mask_r, color_r, zoom_r, pat_r, again_r, preset_r;
     reg [3:0]  line_r, seconds_r;
     reg        wide_r, deint_r, tv_r, bt709_r, i2s_r, auto_prof_r;
     reg        open_r, open_prev, asking_r, page_r, toast_r, flash_saved_r, pad_seen_r;
@@ -143,19 +144,19 @@ module menu #(
     assign flash_save_data = {
         res_r, wide_r, edge_r, scan_r, mask_r, deint_r, tv_r, bt709_r,
         color_r, zoom_r, hdmi_r, pat_r, aroute_r, again_r, i2s_r, auto_prof_r,
-        prof0, prof1, prof2, 16'd0
+        prof0, prof1, prof2, preset_r, 13'd0
     };
 
-    reg  [46:0] prev_cfg;
-    wire [46:0] cur_cfg = {
+    reg  [49:0] prev_cfg;
+    wire [49:0] cur_cfg = {
         res_r, wide_r, edge_r, scan_r, mask_r, deint_r, tv_r, bt709_r,
-        color_r, zoom_r, hdmi_r, pat_r, aroute_r, again_r, i2s_r, auto_prof_r,
+        color_r, zoom_r, hdmi_r, pat_r, aroute_r, again_r, i2s_r, auto_prof_r, preset_r,
         open_r, asking_r, page_r, toast_r, flash_saved_r,
         line_r, offered_r, seconds_r, pad_seen_r
     };
     assign {
         resolution, wide, edge_mode, scan_mode, mask_mode, deint_ela, tv_range, bt709,
-        color_prof, zoom_mode, hdmi_mode, test_pat, aud_route, aud_gain, i2s_delay, auto_prof,
+        color_prof, zoom_mode, hdmi_mode, test_pat, aud_route, aud_gain, i2s_delay, auto_prof, preset,
         open, asking, page, toast, flash_saved,
         line, offered, seconds, pad_seen
     } = prev_cfg;
@@ -180,9 +181,26 @@ module menu #(
             again_r   <= first_aud_gain;
             i2s_r     <= first_i2s_delay;
             auto_prof_r <= 1'b0;
+            preset_r  <= 3'd0;
             prof0     <= {first_edge, first_scan, first_mask, first_deint, first_zoom};
             prof1     <= {first_edge, first_scan, first_mask, first_deint, first_zoom};
             prof2     <= {first_edge, first_scan, first_mask, first_deint, first_zoom};
+            flash_saved_r <= 1'b0;
+        end
+    endtask
+
+    task apply_preset(input [2:0] p);
+        begin
+            preset_r <= p;
+            case (p)
+                3'd1: begin edge_r <= 2'd0; scan_r <= 2'd0; mask_r <= 3'd0; deint_r <= 1'b1; tv_r <= 1'b0; bt709_r <= 1'b0; color_r <= 3'd0; zoom_r <= 3'd0; end // HD PURE
+                3'd2: begin edge_r <= 2'd2; scan_r <= 2'd0; mask_r <= 3'd0; deint_r <= 1'b1; tv_r <= 1'b0; bt709_r <= 1'b0; color_r <= 3'd6; zoom_r <= 3'd0; end // HD CRISP
+                3'd3: begin edge_r <= 2'd2; scan_r <= 2'd2; mask_r <= 3'd1; deint_r <= 1'b1; tv_r <= 1'b0; bt709_r <= 1'b0; color_r <= 3'd1; zoom_r <= 3'd0; end // CRT PVM
+                3'd4: begin edge_r <= 2'd1; scan_r <= 2'd1; mask_r <= 3'd2; deint_r <= 1'b1; tv_r <= 1'b0; bt709_r <= 1'b0; color_r <= 3'd3; zoom_r <= 3'd0; end // CRT TV
+                3'd5: begin edge_r <= 2'd0; scan_r <= 2'd3; mask_r <= 3'd4; deint_r <= 1'b1; tv_r <= 1'b0; bt709_r <= 1'b0; color_r <= 3'd1; zoom_r <= 3'd0; end // CRT BVM
+                3'd6: begin edge_r <= 2'd0; scan_r <= 2'd0; mask_r <= 3'd5; deint_r <= 1'b1; tv_r <= 1'b0; bt709_r <= 1'b0; color_r <= 3'd4; zoom_r <= 3'd4; end // GBP LCD
+                default: ;
+            endcase
             flash_saved_r <= 1'b0;
         end
     endtask
@@ -247,7 +265,7 @@ module menu #(
             pad_seen_r <= 1'b0; cfg_tog <= 1'b0; cdc_hold <= 2'd0;
             prev_cfg <= {
                 first_resolution, first_wide, first_edge, first_scan, first_mask, first_deint, first_tv_range, first_bt709,
-                first_color_prof, first_zoom, first_hdmi, first_test_pat, first_aud_route, first_aud_gain, first_i2s_delay, 1'b0,
+                first_color_prof, first_zoom, first_hdmi, first_test_pat, first_aud_route, first_aud_gain, first_i2s_delay, 1'b0, 3'd0,
                 1'b0, 1'b0, 1'b0, 1'b0, 1'b0,
                 4'd0, first_resolution, 4'd0, 1'b0
             };
@@ -277,6 +295,7 @@ module menu #(
                     prof0       <= flash_load_data[48:38];
                     prof1       <= flash_load_data[37:27];
                     prof2       <= flash_load_data[26:16];
+                    preset_r    <= flash_load_data[15:13];
                 end
             end
             if (flash_save_done) flash_saved_r <= 1'b1;
@@ -332,14 +351,15 @@ module menu #(
                 case (uart_cmd_id)
                     "r": if (uart_cmd_val <= 4'd2) begin res_r <= uart_cmd_val[1:0]; offered_r <= uart_cmd_val[1:0]; end
                     "w": wide_r      <= uart_cmd_val[0];
-                    "e": if (uart_cmd_val <= 4'd2) edge_r   <= uart_cmd_val[1:0];
-                    "k": if (uart_cmd_val <= 4'd3) scan_r   <= uart_cmd_val[1:0];
-                    "m": if (uart_cmd_val <= 4'd5) mask_r   <= uart_cmd_val[2:0];
-                    "d": deint_r     <= uart_cmd_val[0];
-                    "v": tv_r        <= uart_cmd_val[0];
-                    "b": bt709_r     <= uart_cmd_val[0];
-                    "c": if (uart_cmd_val <= 4'd7) color_r  <= uart_cmd_val[2:0];
-                    "z": if (uart_cmd_val <= 4'd4) zoom_r   <= uart_cmd_val[2:0];
+                    "e": if (uart_cmd_val <= 4'd2) begin edge_r   <= uart_cmd_val[1:0]; preset_r <= 3'd0; end
+                    "k": if (uart_cmd_val <= 4'd3) begin scan_r   <= uart_cmd_val[1:0]; preset_r <= 3'd0; end
+                    "m": if (uart_cmd_val <= 4'd5) begin mask_r   <= uart_cmd_val[2:0]; preset_r <= 3'd0; end
+                    "d": begin deint_r <= uart_cmd_val[0]; preset_r <= 3'd0; end
+                    "v": begin tv_r    <= uart_cmd_val[0]; preset_r <= 3'd0; end
+                    "b": begin bt709_r <= uart_cmd_val[0]; preset_r <= 3'd0; end
+                    "c": if (uart_cmd_val <= 4'd7) begin color_r  <= uart_cmd_val[2:0]; preset_r <= 3'd0; end
+                    "z": if (uart_cmd_val <= 4'd4) begin zoom_r   <= uart_cmd_val[2:0]; preset_r <= 3'd0; end
+                    "q": if (uart_cmd_val >= 4'd1 && uart_cmd_val <= 4'd6) apply_preset(uart_cmd_val[2:0]);
                     "h": if (uart_cmd_val <= 4'd2) hdmi_r   <= uart_cmd_val[1:0];
                     "p": if (uart_cmd_val <= 4'd4) pat_r    <= uart_cmd_val[2:0];
                     "a": if (uart_cmd_val <= 4'd3) aroute_r <= uart_cmd_val[1:0];
@@ -369,9 +389,9 @@ module menu #(
                 inact_sec <= 5'd0;
                 // Quick GameCube-safe hotkeys while OSD is closed: L+R+X+Y + D-pad
                 if (combo && press[LEFT])       begin wide_r <= !wide_r; combo_time <= 26'd0; combo_used <= 1'b1; trigger_toast; end
-                else if (combo && press[RIGHT]) begin edge_r <= edge_r == 2'd2 ? 2'd0 : edge_r + 2'd1; combo_time <= 26'd0; combo_used <= 1'b1; trigger_toast; end
-                else if (combo && press[DOWN])  begin scan_r <= scan_r + 2'd1; combo_time <= 26'd0; combo_used <= 1'b1; trigger_toast; end
-                else if (combo && press[UP])    begin mask_r <= mask_r == 3'd5 ? 3'd0 : mask_r + 3'd1; combo_time <= 26'd0; combo_used <= 1'b1; trigger_toast; end
+                else if (combo && press[RIGHT]) begin edge_r <= edge_r == 2'd2 ? 2'd0 : edge_r + 2'd1; preset_r <= 3'd0; combo_time <= 26'd0; combo_used <= 1'b1; trigger_toast; end
+                else if (combo && press[DOWN])  begin scan_r <= scan_r + 2'd1; preset_r <= 3'd0; combo_time <= 26'd0; combo_used <= 1'b1; trigger_toast; end
+                else if (combo && press[UP])    begin mask_r <= mask_r == 3'd5 ? 3'd0 : mask_r + 3'd1; preset_r <= 3'd0; combo_time <= 26'd0; combo_used <= 1'b1; trigger_toast; end
                 else if (combo_done || next)    begin open_r <= 1'b1; page_r <= 1'b0; line_r <= 4'd0; offered_r <= res_r; toast_r <= 1'b0; flash_saved_r <= 1'b0; combo_used <= 1'b1; end
             end else begin
                 toast_r <= 1'b0;
@@ -394,19 +414,19 @@ module menu #(
                     end
                     4'd1: if (press[RIGHT] || press[LEFT] || press[YES] || change) begin wide_r <= !wide_r; flash_saved_r <= 1'b0; end
                     4'd2: begin // EDGES
-                        if (press[RIGHT] || press[YES] || change) begin edge_r <= edge_r == 2'd2 ? 2'd0 : edge_r + 2'd1; flash_saved_r <= 1'b0; end
-                        else if (press[LEFT])                     begin edge_r <= edge_r == 2'd0 ? 2'd2 : edge_r - 2'd1; flash_saved_r <= 1'b0; end
+                        if (press[RIGHT] || press[YES] || change) begin edge_r <= edge_r == 2'd2 ? 2'd0 : edge_r + 2'd1; preset_r <= 3'd0; flash_saved_r <= 1'b0; end
+                        else if (press[LEFT])                     begin edge_r <= edge_r == 2'd0 ? 2'd2 : edge_r - 2'd1; preset_r <= 3'd0; flash_saved_r <= 1'b0; end
                     end
                     4'd3: begin // SCAN
-                        if (press[RIGHT] || press[YES] || change) begin scan_r <= scan_r + 2'd1; flash_saved_r <= 1'b0; end
-                        else if (press[LEFT])                     begin scan_r <= scan_r - 2'd1; flash_saved_r <= 1'b0; end
+                        if (press[RIGHT] || press[YES] || change) begin scan_r <= scan_r + 2'd1; preset_r <= 3'd0; flash_saved_r <= 1'b0; end
+                        else if (press[LEFT])                     begin scan_r <= scan_r - 2'd1; preset_r <= 3'd0; flash_saved_r <= 1'b0; end
                     end
                     4'd4: begin // MASK (0..5)
-                        if (press[RIGHT] || press[YES] || change) begin mask_r <= mask_r == 3'd5 ? 3'd0 : mask_r + 3'd1; flash_saved_r <= 1'b0; end
-                        else if (press[LEFT])                     begin mask_r <= mask_r == 3'd0 ? 3'd5 : mask_r - 3'd1; flash_saved_r <= 1'b0; end
+                        if (press[RIGHT] || press[YES] || change) begin mask_r <= mask_r == 3'd5 ? 3'd0 : mask_r + 3'd1; preset_r <= 3'd0; flash_saved_r <= 1'b0; end
+                        else if (press[LEFT])                     begin mask_r <= mask_r == 3'd0 ? 3'd5 : mask_r - 3'd1; preset_r <= 3'd0; flash_saved_r <= 1'b0; end
                     end
-                    4'd5: if (press[RIGHT] || press[LEFT] || press[YES] || change) begin deint_r <= !deint_r; flash_saved_r <= 1'b0; end
-                    4'd6: if (press[RIGHT] || press[LEFT] || press[YES] || change) begin tv_r    <= !tv_r;    flash_saved_r <= 1'b0; end
+                    4'd5: if (press[RIGHT] || press[LEFT] || press[YES] || change) begin deint_r <= !deint_r; preset_r <= 3'd0; flash_saved_r <= 1'b0; end
+                    4'd6: if (press[RIGHT] || press[LEFT] || press[YES] || change) begin tv_r    <= !tv_r;    preset_r <= 3'd0; flash_saved_r <= 1'b0; end
                     4'd7: begin // HDMI
                         if (press[RIGHT] || press[YES] || change) begin hdmi_r <= hdmi_r == 2'd2 ? 2'd0 : hdmi_r + 2'd1; flash_saved_r <= 1'b0; end
                         else if (press[LEFT])                     begin hdmi_r <= hdmi_r == 2'd0 ? 2'd2 : hdmi_r - 2'd1; flash_saved_r <= 1'b0; end
@@ -423,37 +443,38 @@ module menu #(
                         end
                     end
                 endcase else case (line_r)
-                    4'd0: begin // COLOR (0..7)
-                        if (press[RIGHT] || press[YES] || change) begin color_r <= color_r + 3'd1; flash_saved_r <= 1'b0; end
-                        else if (press[LEFT])                     begin color_r <= color_r - 3'd1; flash_saved_r <= 1'b0; end
+                    4'd0: begin // PRESET (1..6 one-click styles; manual tweak resets to 0 CUSTOM)
+                        if (press[RIGHT] || press[YES] || change) apply_preset((preset_r == 3'd6 || preset_r == 3'd0) ? 3'd1 : preset_r + 3'd1);
+                        else if (press[LEFT])                     apply_preset((preset_r <= 3'd1) ? 3'd6 : preset_r - 3'd1);
                     end
-                    4'd1: begin // ZOOM (0..4)
-                        if (press[RIGHT] || press[YES] || change) begin zoom_r <= zoom_r == 3'd4 ? 3'd0 : zoom_r + 3'd1; flash_saved_r <= 1'b0; end
-                        else if (press[LEFT])                     begin zoom_r <= zoom_r == 3'd0 ? 3'd4 : zoom_r - 3'd1; flash_saved_r <= 1'b0; end
+                    4'd1: begin // COLOR (0..7)
+                        if (press[RIGHT] || press[YES] || change) begin color_r <= color_r + 3'd1; preset_r <= 3'd0; flash_saved_r <= 1'b0; end
+                        else if (press[LEFT])                     begin color_r <= color_r - 3'd1; preset_r <= 3'd0; flash_saved_r <= 1'b0; end
                     end
-                    4'd2: if (press[RIGHT] || press[LEFT] || press[YES] || change) begin bt709_r <= !bt709_r; flash_saved_r <= 1'b0; end
-                    4'd3: begin // AUDIO ROUTE (0..3)
+                    4'd2: begin // ZOOM (0..4)
+                        if (press[RIGHT] || press[YES] || change) begin zoom_r <= zoom_r == 3'd4 ? 3'd0 : zoom_r + 3'd1; preset_r <= 3'd0; flash_saved_r <= 1'b0; end
+                        else if (press[LEFT])                     begin zoom_r <= zoom_r == 3'd0 ? 3'd4 : zoom_r - 3'd1; preset_r <= 3'd0; flash_saved_r <= 1'b0; end
+                    end
+                    4'd3: if (press[RIGHT] || press[LEFT] || press[YES] || change) begin bt709_r <= !bt709_r; preset_r <= 3'd0; flash_saved_r <= 1'b0; end
+                    4'd4: begin // AUDIO ROUTE (0..3)
                         if (press[RIGHT] || press[YES] || change) begin aroute_r <= aroute_r + 2'd1; flash_saved_r <= 1'b0; end
                         else if (press[LEFT])                     begin aroute_r <= aroute_r - 2'd1; flash_saved_r <= 1'b0; end
                     end
-                    4'd4: begin // GAIN (0..7)
+                    4'd5: begin // GAIN (0..7)
                         if (press[RIGHT] || press[YES] || change) begin again_r <= again_r + 3'd1; flash_saved_r <= 1'b0; end
                         else if (press[LEFT])                     begin again_r <= again_r - 3'd1; flash_saved_r <= 1'b0; end
                     end
-                    4'd5: if (press[RIGHT] || press[LEFT] || press[YES] || change) begin i2s_r <= !i2s_r; flash_saved_r <= 1'b0; end
-                    4'd6: if (press[RIGHT] || press[LEFT] || press[YES] || change) begin
+                    4'd6: if (press[RIGHT] || press[LEFT] || press[YES] || change) begin i2s_r <= !i2s_r; flash_saved_r <= 1'b0; end
+                    4'd7: if (press[RIGHT] || press[LEFT] || press[YES] || change) begin
                         if (!auto_prof_r) begin prof0 <= cur_prof; prof1 <= cur_prof; prof2 <= cur_prof; end
                         auto_prof_r <= !auto_prof_r; flash_saved_r <= 1'b0;
                     end
-                    4'd7: if (press[RIGHT] || press[LEFT] || press[YES] || change) begin // SAVE FLASH
+                    4'd8: if (press[RIGHT] || press[LEFT] || press[YES] || change) begin // SAVE FLASH
                         flash_save_req <= 1'b1;
                         flash_saved_r  <= 1'b1;
                     end
-                    4'd8: if (press[RIGHT] || press[LEFT] || press[YES] || change) begin // DEFAULTS
+                    default: if (press[RIGHT] || press[LEFT] || press[YES] || change) begin // DEFAULTS
                         load_defaults;
-                    end
-                    default: if (press[RIGHT] || press[LEFT] || press[YES] || change) begin // BACK -> Page 0
-                        page_r <= 1'b0; line_r <= 4'd0; flash_saved_r <= 1'b0;
                     end
                 endcase
             end

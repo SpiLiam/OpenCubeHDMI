@@ -31,6 +31,7 @@ module uart_bridge #(
     input  wire [2:0] aud_gain,
     input  wire       i2s_delay,
     input  wire       auto_prof,
+    input  wire [2:0] preset,
     input  wire [2:0] mode_code,
     input  wire       shown_54,
     input  wire       pad_seen,
@@ -160,8 +161,11 @@ module uart_bridge #(
             7'd61: status_char = dig({1'd0, vu_l_54});
             7'd62: status_char = dig({1'd0, vu_r_54});
             7'd63: status_char = dig({3'd0, vu_clip_54});
-            7'd64: status_char = 8'h0D;
-            7'd65: status_char = 8'h0A;
+            7'd64: status_char = " ";
+            7'd65: status_char = "Q";
+            7'd66: status_char = dig({1'd0, preset});
+            7'd67: status_char = 8'h0D;
+            7'd68: status_char = 8'h0A;
             default: status_char = 8'h20;
         endcase
     endfunction
@@ -170,7 +174,7 @@ module uart_bridge #(
         is_setter = (c == "r") || (c == "w") || (c == "e") || (c == "k") ||
                     (c == "m") || (c == "d") || (c == "v") || (c == "b") ||
                     (c == "c") || (c == "z") || (c == "h") || (c == "p") ||
-                    (c == "a") || (c == "g") || (c == "i") || (c == "f");
+                    (c == "a") || (c == "g") || (c == "i") || (c == "f") || (c == "q");
     endfunction
 
     reg [6:0] resp_len;
@@ -179,7 +183,7 @@ module uart_bridge #(
         resp_len = 7'd0;
         resp_ch  = 8'h20;
         case (resp_mode)
-            3'd1: begin resp_len = 7'd66; resp_ch = status_char(resp_idx); end
+            3'd1: begin resp_len = 7'd69; resp_ch = status_char(resp_idx); end
             3'd2: begin
                 resp_len = 7'd4;
                 case (resp_idx) 7'd0: resp_ch = "O"; 7'd1: resp_ch = "K"; 7'd2: resp_ch = 8'h0D; default: resp_ch = 8'h0A; endcase

@@ -7,6 +7,14 @@ Sortie HDMI **720p, 1080p et 1920×1440** **avec le son** pour la GameCube, sur 
 
 ![La mire](docs/test-picture.png)
 
+### Presets One-Click & OSD en action (simulation Verilator 1080p sur vrais jeux)
+
+Rendus produits à partir de captures natives `1×` (`720×480`) de *Mario Kart: Double Dash!!* (gameplay pur) et *The Wind Waker* passées dans la sortie TMDS 10 bits complète — **[rapport visuel complet & zooms 4× (`docs/PRESETS.md`)](docs/PRESETS.md)** :
+
+| Défilement des presets (`HD PURE` → `CRT BVM`) + loupe 4× | Parcours du menu OSD réel (`PRESET < CRT PVM >`) |
+|---|---|
+| ![Démo des presets](docs/presets-demo.gif) | ![Tour de l'OSD](docs/osd-tour.gif) |
+
 ### Menu à l'écran (simulation)
 
 Rendus générés directement depuis `src/menu_view.v`, `src/menu_text.v` et le mélange translucide exact de `src/cube.v` sur l'image simulée `480p → 1080p` :
@@ -53,11 +61,11 @@ Les mods HDMI libres habituels sortent l'image de la console telle quelle, jusqu
 - **OSD 2 pages, Flash, UART & Auto-test sans soudure (`src/menu.v`, `src/menu_view.v`, `src/pad.v`, `src/flash_cfg.v`, `src/uart_bridge.v`, `src/gc_synth.v`) :**
   - Superposition translucide **2 pages / 14 lignes** tenant dans le même unique couple BSRAM `menu_text` + `menu_font` (`DELAY = 39`) :
     - **Page 1 :** `SCREEN`, `ASPECT`, `EDGES`, `SCAN`, `MASK`, `DEINT`, `RANGE`, `HDMI`, `TEST`, `OK`.
-    - **Page 2 :** `COLOR`, `ZOOM`, `MATRIX`, `AUDIO`, `GAIN`, `I2S`, `AUTO PROF`, `SAVE`, `DEFAULTS`, `BACK`.
+    - **Page 2 :** `PRESET` (`CUSTOM` / `HD PURE` / `HD CRISP` / `CRT PVM` / `CRT TV` / `CRT BVM` / `GBP LCD`), `COLOR`, `ZOOM`, `MATRIX`, `AUDIO`, `GAIN`, `I2S`, `AUTO PROF`, `SAVE`, `DEFAULTS`.
     - Télémétrie `LOCK`/`PAD`/`AUD:48/32/NO` + bargraphes VU stéréo, **toast de changement de mode 2 s** (armé après le premier verrouillage), 3 **profils auto** (`480p/576p`, `480i/576i`, `240p/288p`), CDC atomique figé via `prev_cfg`, retour auto 15 s et masquage auto 30 s.
   - **Joybus sans conflit :** ouverture/fermeture **`L+R+X+Y` 1 s** et raccourcis **`L+R+X+Y+D-pad`** (sans conflit Melee / F-Zero GX / Swiss IGR `L+R+Z`), changement de page **`L`/`R`/`Z`**, auto-calibration stick **`0x41` Origin**, tolérance `±25 %`, rejet glitch EMI 4 échantillons, watchdog déconnexion, et reset usine **`S2` au boot / `L+R+X+Y+Start` 3 s**.
   - **Flash SPI NOR 8 Mo (`flash_cfg.v`) :** double secteur ping-pong 4 Ko (`0x7FE000` / `0x7FF000`), journal append-only 16 o (magic `0xC5`, `{ver, gen}`, payload 80 bits, CRC-16-CCITT, sentinel `0x5A`), arrêt immédiat sur `0xFF` au boot (`< 20 µs` si vide/débranchée).
-  - **Pont USB-C UART & UI WebSerial (`uart_bridge.v`, `tools/opencube-ui.html`) :** 115200 8N1 `?` (statut 66 o), commandes live, sauvegarde Flash `s`, reset usine `X`, page HTML autonome Chrome/Edge.
+  - **Pont USB-C UART & UI WebSerial (`uart_bridge.v`, `tools/opencube-ui.html`) :** 115200 8N1 `?` (statut 69 o dont `Q<preset>`), commandes live (`q1..q6` presets en 1 clic), sauvegarde Flash `s`, reset usine `X`, page HTML autonome Chrome/Edge.
   - **Auto-test TV sans soudure (`gc_synth.v`, `pll_self.v`, `top_selftest.v`) :** `50 MHz × 27 / 25 = 54,000 MHz` (0 ppm) alimentant les mires synthétiques `480p`/`240p`/`480i`/`240p262` + NCO audio exact 48/32 kHz (mod 3375).
 
 ### Chiffres vérifiés
@@ -66,13 +74,13 @@ Les mods HDMI libres habituels sortent l'image de la console telle quelle, jusqu
 
 | Mesure | Rev A | Rev B |
 |---|---|---|
-| **Fréquence max `clk`** *(cible `178,017 MHz`)* | **`189,461 MHz`** (`+0,339 ns`) | **`182,878 MHz`** (`+0,149 ns`) |
-| **Fréquence max `clk54`** *(cible `53,999 MHz`)* | **`130,124 MHz`** | **`109,450 MHz`** |
-| **Violations timing (Setup / Hold / MPW)** | **`0`** (`TNS = 0.000`, MPW `+0,568 ns`) | **`0`** (`TNS = 0.000`, MPW `+0,568 ns`) |
-| **Consommation totale** | **`303,489 mW`** | **`303,473 mW`** |
+| **Fréquence max `clk`** *(cible `178,017 MHz`)* | **`178,751 MHz`** (`TNS = 0.000`) | **`179,121 MHz`** (`TNS = 0.000`) |
+| **Fréquence max `clk54`** *(cible `53,999 MHz`)* | **`109,182 MHz`** | **`108,236 MHz`** |
+| **Violations timing (Setup / Hold)** | **`0`** (`TNS = 0.000`) | **`0`** (`TNS = 0.000`) |
+| **Consommation totale** | **`303,504 mW`** | **`303,528 mW`** |
 | **BSRAM** *(blocs 18 Kb)* | **`29 / 56` (`52 %`)** (`24 SDPB + 5 pROM`, `gowin_add_SDPB = 0`) | **`29 / 56` (`52 %`)** (`24 SDPB + 5 pROM`, `gowin_add_SDPB = 0`) |
 | **DSP** | **`8,5 / 28` (`31 %`)** | **`8,5 / 28` (`31 %`)** |
-| **Logique / Registres** | `7 993 / 23 040` (`35 %`) · `8 299 / 23 280` (`36 %`) · `RAM16 = 0` | `7 994 / 23 040` (`35 %`) · `8 280 / 23 280` (`36 %`) · `RAM16 = 2` |
+| **Logique / Registres** | `8 049 / 23 040` (`35 %`) · `8 330 / 23 280` (`36 %`) · `RAM16 = 0` | `8 140 / 23 040` (`36 %`) · `8 313 / 23 280` (`36 %`) · `RAM16 = 2` |
 
 **Suite de simulation Docker (`tools/test.sh`, `1 162` `ok`, `0` `BAD`) :**
 

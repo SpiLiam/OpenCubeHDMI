@@ -17,7 +17,7 @@ module bench_uart;
     wire [3:0] cmd_val;
 
     wire [1:0] res, edge_mode, scan_mode, hdmi_mode, aud_route, offered;
-    wire [2:0] mask_mode, color_prof, zoom_mode, test_pat, aud_gain;
+    wire [2:0] mask_mode, color_prof, zoom_mode, test_pat, aud_gain, preset;
     wire [3:0] line, seconds;
     wire       wide, deint_ela, tv_range, bt709, i2s_delay, auto_prof, page, toast, flash_saved;
     wire       open, asking, pad_seen, cfg_tog;
@@ -33,7 +33,7 @@ module bench_uart;
         1'b0, 80'd0, 1'b0,
         cmd_stb, cmd_id, cmd_val,
         res, wide, edge_mode, scan_mode, mask_mode, deint_ela, tv_range, bt709,
-        color_prof, zoom_mode, hdmi_mode, test_pat, aud_route, aud_gain, i2s_delay, auto_prof,
+        color_prof, zoom_mode, hdmi_mode, test_pat, aud_route, aud_gain, i2s_delay, auto_prof, preset,
         open, asking, page, toast, flash_saved, line, offered, seconds, pad_seen,
         flash_save_req, flash_save_data, cfg_tog
     );
@@ -41,7 +41,7 @@ module bench_uart;
     uart_bridge #(.BAUD_DIV(BAUD_DIV)) dut (
         clk54, reset, rx, tx,
         res, wide, edge_mode, scan_mode, mask_mode, deint_ela, tv_range, bt709,
-        color_prof, zoom_mode, hdmi_mode, test_pat, aud_route, aud_gain, i2s_delay, auto_prof,
+        color_prof, zoom_mode, hdmi_mode, test_pat, aud_route, aud_gain, i2s_delay, auto_prof, preset,
         3'b010, 1'b1, 1'b1, 1'b1, 1'b0, 3'd5, 3'd4, 1'b0,
         cmd_stb, cmd_id, cmd_val
     );
@@ -114,11 +114,21 @@ module bench_uart;
 
         // 1. Status dump '?'
         fork send_byte("?"); recv_line; join
-        check(rx_len == 66 && rx_buf[0] == "O" && rx_buf[1] == "K" && rx_buf[4] == "1"
-              && rx_buf[55] == "1" && rx_buf[56] == "1" && rx_buf[61] == "5" && rx_buf[62] == "4",
-              "uart '?' returns 66-byte status with res=1, L=1110, VU=540");
+        check(rx_len == 69 && rx_buf[0] == "O" && rx_buf[1] == "K" && rx_buf[4] == "1"
+              && rx_buf[55] == "1" && rx_buf[56] == "1" && rx_buf[61] == "5" && rx_buf[62] == "4"
+              && rx_buf[65] == "Q" && rx_buf[66] == "0",
+              "uart '?' returns 69-byte status with res=1, L=1110, VU=540, Q0");
 
-        // 2. Live setting setters
+        // 1b. One-click PRESET via UART ('q3' = CRT PVM)
+        send_cmd_expect("q", "3", "O");
+        repeat (20) @(posedge clk54);
+        check(preset == 3'd3 && edge_mode == 2'd2 && scan_mode == 2'd2 && mask_mode == 3'd1 && color_prof == 3'd1,
+              "uart 'q3' applies CRT PVM preset");
+        fork send_byte("?"); recv_line; join
+        check(rx_len == 69 && rx_buf[65] == "Q" && rx_buf[66] == "3",
+              "uart '?' reflects Q3 preset");
+
+        // 2. Live setting setters (manual tweak resets preset to 0 CUSTOM)
         send_cmd_expect("r", "2", "O");
         send_cmd_expect("m", "5", "O");
         send_cmd_expect("c", "7", "O");
@@ -129,8 +139,8 @@ module bench_uart;
         send_cmd_expect("i", "1", "O");
         repeat (20) @(posedge clk54);
         check(res == 2'd2 && mask_mode == 3'd5 && color_prof == 3'd7 && zoom_mode == 3'd4
-              && aud_gain == 3'd3 && aud_route == 2'd2 && bt709 == 1'b1 && i2s_delay == 1'b1,
-              "uart setters update all menu outputs (r2 m5 c7 z4 g3 a2 b1 i1)");
+              && aud_gain == 3'd3 && aud_route == 2'd2 && bt709 == 1'b1 && i2s_delay == 1'b1 && preset == 3'd0,
+              "uart setters update all menu outputs and reset preset to CUSTOM");
 
         // 3. Save to flash 's'
         send_cmd_expect("s", 8'd0, "S");
