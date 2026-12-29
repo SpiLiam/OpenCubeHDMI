@@ -245,7 +245,7 @@ module cube_sound (
             if (tick) begin
                 pause_cnt <= 15'd0;
                 if (!side_before && sd[1]) load_pair <= 1'b1;
-            end else if (pause_cnt != 15'd16384) begin
+            end else if (!pause_cnt[14]) begin
                 pause_cnt <= pause_cnt + 15'd1;
             end else begin
                 // >92-110 us without bit_clock (loading screen): prevent 20-bit CTS wrap.

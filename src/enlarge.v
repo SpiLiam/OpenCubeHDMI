@@ -138,6 +138,7 @@ module enlarge #(
     reg        ela_hi   /* synthesis syn_preserve = 1 */;
     reg        ela_lo   /* synthesis syn_preserve = 1 */;
     reg        ela_on_r /* synthesis syn_preserve = 1 */;
+    reg        ela_on_2 /* synthesis syn_preserve = 1 */;
     reg        tv_e     /* synthesis syn_preserve = 1 */;
     reg        bt709_e  /* synthesis syn_preserve = 1 */;
     reg        smooth_e /* synthesis syn_preserve = 1 */;
@@ -273,6 +274,7 @@ module enlarge #(
         ela_hi       <= field && deint_e && (weight > 5'd8);
         ela_lo       <= field && deint_e && (weight <= 5'd8);
         ela_on_r     <= field && deint_e;
+        ela_on_2     <= field && deint_e;
         swap         <= upper_m40[0];
         even_row     <= upper_m40[0] ? ((upper_m40 == 6'd39) ? 6'd0 : (upper_m40 + 6'd1)) : upper_m40;
         odd_row      <= upper_m40[0] ? upper_m40 : ((upper_m40 == 6'd39) ? 6'd0 : (upper_m40 + 6'd1));
@@ -670,7 +672,8 @@ module enlarge #(
             d_max_1b <= u2_1a >= l2_1a ? u2_1a : l2_1a;
             m0_1b    <= m0_1a; mm1_1b <= mm1_1a; mp1_1b <= mp1_1a; mm2_1b <= mm2_1a; mp2_1b <= mp2_1a;
             abs_c_1b <= d_c0;
-
+        end
+        if (ela_on_2) begin
             // ELA stage 2a: parallel 2-way compares + guard bounds
             bs_01       <= (sadm1_1b < sad0_1b)  ? sadm1_1b : sad0_1b;
             bm_01       <= (sadm1_1b < sad0_1b)  ? mm1_1b   : m0_1b;

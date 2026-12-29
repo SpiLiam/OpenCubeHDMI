@@ -11,7 +11,7 @@ Sortie HDMI **720p, 1080p et 1920×1440 (4:3)** **avec le son** et **super-réso
 
 ### Vague II — Super-résolution RAISR 12-tap temps réel (1440p, 0 SDRAM)
 
-Décodé directement depuis le **flux TMDS 10 bits réel** de `bench_cube` (`PIC_DELAY = 70`) sur des captures natives `1×` (`720×480`) de *Mario Kart: Double Dash!!* (`+1,06 dB Y`) et *The Legend of Zelda: The Wind Waker* (`+2,37 dB Y`) — côte à côte face à `SHARP` et à la référence HD Dolphin 3× :
+Décodé directement depuis le **flux TMDS 10 bits réel** de `bench_cube` (`PIC_DELAY = 70`) sur des captures natives `1×` (`720×480`) de *Mario Kart: Double Dash!!* (`+1,23 dB Y`) et *The Legend of Zelda: The Wind Waker* (`+2,76 dB Y`) — côte à côte face à `SHARP` et à la référence HD Dolphin 3× :
 
 ![Comparaison Vague II RAISR 1440p RTL](docs/wave-ii-raisr.png)
 
@@ -88,8 +88,8 @@ La Vague II remplace le post-filtre `fxaa_lite.v` par un **agrandisseur de lumin
 
 | Jeu (480p → 1920×1440) | `SHARP` (RGB / Y) | **Vague II `RAISR` (RGB / Y)** | Gain (`ΔY` / `ΔRGB`) | Alignement |
 |---|---|---|---|---|
-| *Mario Kart: Double Dash!!* | 25,58 dB / 27,83 dB | **26,41 dB / 28,89 dB** | **`+1,06 dB Y`** / `+0,83 dB RGB` | `(1, 0)` (identique `SHARP` et `RAISR`) |
-| *The Wind Waker* | 28,13 dB / 30,81 dB | **29,83 dB / 33,18 dB** | **`+2,37 dB Y`** / `+1,71 dB RGB` | **`(0, 0)` exact** |
+| *Mario Kart: Double Dash!!* | 25,58 dB / 27,83 dB | **26,54 dB / 29,05 dB** | **`+1,23 dB Y`** / `+0,96 dB RGB` | `(1, 0)` (identique `SHARP` et `RAISR`) |
+| *The Wind Waker* | 28,13 dB / 30,81 dB | **30,07 dB / 33,58 dB** | **`+2,76 dB Y`** / `+1,94 dB RGB` | **`(0, 0)` exact** |
 
 ## Les 7 presets en un clic
 
@@ -129,15 +129,15 @@ Contrainte `src/cube.sdc` (`clk = 178,017 MHz`, `clk54 = 53,999 MHz`) :
 
 | Mesure | Rev A | Rev B |
 |---|---|---|
-| **Fréquence max `clk`** *(cible `178,017 MHz`)* | **`178,114 MHz`** (`TNS = 0,000`) | **`178,174 MHz`** (`TNS = 0,000`) |
-| **Fréquence max `clk54`** *(cible `53,999 MHz`)* | **`74,540 MHz`** (`TNS = 0,000`) | **`77,319 MHz`** (`TNS = 0,000`) |
+| **Fréquence max `clk`** *(cible `178,017 MHz`)* | **`178,055 MHz`** (`TNS = 0,000`) | **`179,503 MHz`** (`TNS = 0,000`) |
+| **Fréquence max `clk54`** *(cible `53,999 MHz`)* | **`71,739 MHz`** (`TNS = 0,000`) | **`78,138 MHz`** (`TNS = 0,000`) |
 | **Violations timing (Setup / Hold)** | **`0 / 0`** | **`0 / 0`** |
-| **Consommation totale** | **`505,929 mW`** | **`505,954 mW`** |
+| **Consommation totale** | **`505,919 mW`** | **`505,919 mW`** |
 | **BSRAM** *(blocs 18 Kb)* | **`56 / 56` (`100 %`)** (`39 SDPB + 5 pROM + 12 pROMX9`) | **`56 / 56` (`100 %`)** (`39 SDPB + 5 pROM + 12 pROMX9`) |
 | **DSP** | **`26,5 / 28` (`95 %`)** (`25 MULT12X12 + 1 MULTADDALU12X12 + 13 MULTALU27X18`) | **`26,5 / 28` (`95 %`)** (`25 MULT12X12 + 1 MULTADDALU12X12 + 13 MULTALU27X18`) |
-| **Logique** | `15 067 / 23 040` (`66 %`) · **`RAM16 = 0`** | `15 551 / 23 040` (`68 %`) · `RAM16 = 45` |
-| **Registres** | `16 223 / 23 280` (`70 %`) (`16 202 Logic + 21 I/O`) | `15 474 / 23 280` (`67 %`) (`15 453 Logic + 21 I/O`) |
-| **CLS** | `11 064 / 11 520` (`97 %`) | `10 985 / 11 520` (`96 %`) |
+| **Logique** | `15 066 / 23 040` (`66 %`) · **`RAM16 = 0`** | `15 476 / 23 040` (`68 %`) · `RAM16 = 45` |
+| **Registres** | `16 188 / 23 280` (`70 %`) (`16 167 Logic + 21 I/O`) | `15 439 / 23 280` (`67 %`) (`15 418 Logic + 21 I/O`) |
+| **CLS** | `10 988 / 11 520` (`96 %`) | `10 909 / 11 520` (`95 %`) |
 
 ### Suite de simulation Docker (`tools/test.sh` + `prim_sim.v` : `1 243 ok / 0 BAD`)
 
@@ -179,7 +179,7 @@ La fiche technique de la puce autorise jusqu'à 2,0 Gbit/s par paire de sortie.
 |---|---|---|
 | 1280×720 | ~0,74 Gbit/s | implémenté & validé en simulation + Gowin STA |
 | 1920×1080 | 1,49 Gbit/s | implémenté & validé en simulation + Gowin STA |
-| 1920×1440 (4:3) | ~1,78 Gbit/s | implémenté & validé en simulation + Gowin STA (**`178,114 / 178,174 MHz`** vs `178,017 MHz`, `TNS = 0,000`) |
+| 1920×1440 (4:3) | ~1,78 Gbit/s | implémenté & validé en simulation + Gowin STA (**`178,055 / 179,503 MHz`** vs `178,017 MHz`, `TNS = 0,000`) |
 | 2560×1440 | ~2,42 Gbit/s | impossible sans puce HDMI externe (ex. MS7210) |
 
 ## Matériel pour l'essai

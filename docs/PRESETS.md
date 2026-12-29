@@ -15,7 +15,7 @@ Toutes les images et animations ci-dessous ont été produites en faisant passer
 - **Pré-filtre 2D à 54 MHz (`src/pre_filter.v`)** : dé-dithering **Bayer 2D** des motifs RGB565 GameCube et accentuation **CAS 2D** conditionnelle (`cas_en` actif uniquement en `CRISP`, désactivé en `ULTRA`/`HD RAISR` pour éviter tout pré-halo).
 - **Tampon circulaire 40 lignes (`src/line_buf.v`)** : étendu de 32 à **40 lignes console** (`15×` banques `SDPB` `1024×16` par moitié), corrigeant définitivement le rebouclage de bas d'écran en **`INT 2X` (`480p → 1080p`)**, avec lecture **4 rangées sur cycle libre** pour RAISR.
 - **Chroma guidé par la luminance (`src/enlarge.v`)** : Catmull-Rom 4-tap borné + **cross-bilateral chroma snap** sans DSP ni dépassement de gamme.
-- **Super-résolution RAISR 12-tap Vague II (`src/raisr_3x.v`, `src/raisr_rom.v`)** : remplace `fxaa_lite.v` en mode **`ULTRA` / `HD RAISR`** (`edge_mode == 3`) avec classificateur 0-DSP 16 angles, 6× `sdpb16_delay` (0 SSRAM Rev A), 3× pROM `512×36`, `12× MULT12X12` (`6,0 DSP`) et clamp strict `[min4, max4]` (`m = 0`). Voir **[`wave-ii-raisr.png`](wave-ii-raisr.png)** (`+1,06 dB Y` sur *Double Dash!!*, `+2,37 dB Y` sur *Wind Waker* en 1440p TMDS réel).
+- **Super-résolution RAISR 12-tap Vague II (`src/raisr_3x.v`, `src/raisr_rom.v`)** : remplace `fxaa_lite.v` en mode **`ULTRA` / `HD RAISR`** (`edge_mode == 3`) avec classificateur 0-DSP 16 angles, 6× `sdpb16_delay` (0 SSRAM Rev A), 3× pROM `512×36`, `12× MULT12X12` (`6,0 DSP`) et clamp strict `[min4, max4]` (`m = 0`). Voir **[`wave-ii-raisr.png`](wave-ii-raisr.png)** (`+1,23 dB Y` sur *Double Dash!!*, `+2,76 dB Y` sur *Wind Waker* en 1440p TMDS réel).
 - **LUT couleur 3D tétraédrique 12 bits (`src/color_lut3d.v`)** : **`9×9×9 × 8` presets** en `12× pROMX9` (0 conflit d'accès) + **dithering TPDF `12 → 8` bits** éliminant tout banding sur les ciels et dégradés.
 
 ## Avant / Après Vague I (zoom 4×) & preuve du correctif `INT 2X`
@@ -73,11 +73,11 @@ Sur les premières captures de *Wind Waker*, le mode **`480p → 1080p` `INT 2X`
 
 | Mesure | Rev A | Rev B |
 |---|---|---|
-| **Fréquence max `clk`** *(cible `178,017 MHz`)* | **`178,114 MHz`** (`TNS = 0,000`) | **`178,174 MHz`** (`TNS = 0,000`) |
-| **Fréquence max `clk54`** *(cible `53,999 MHz`)* | **`74,540 MHz`** (`TNS = 0,000`) | **`77,319 MHz`** (`TNS = 0,000`) |
+| **Fréquence max `clk`** *(cible `178,017 MHz`)* | **`178,055 MHz`** (`TNS = 0,000`) | **`179,503 MHz`** (`TNS = 0,000`) |
+| **Fréquence max `clk54`** *(cible `53,999 MHz`)* | **`71,739 MHz`** (`TNS = 0,000`) | **`78,138 MHz`** (`TNS = 0,000`) |
 | **Violations timing (Setup / Hold)** | **`0 / 0`** | **`0 / 0`** |
-| **Logic / Registres** | `15 067 / 23 040` (`66 %`) · `16 223` (`70 %`) · `RAM16 = 0` | `15 551 / 23 040` (`68 %`) · `15 474` (`67 %`) · `RAM16 = 45` |
-| **CLS** | `11 064 / 11 520` (`97 %`) | `10 985 / 11 520` (`96 %`) |
+| **Logic / Registres** | `15 066 / 23 040` (`66 %`) · `16 188` (`70 %`) · `RAM16 = 0` | `15 476 / 23 040` (`68 %`) · `15 439` (`67 %`) · `RAM16 = 45` |
+| **CLS** | `10 988 / 11 520` (`96 %`) | `10 909 / 11 520` (`95 %`) |
 | **BSRAM** *(18 Kb)* | **`56 / 56` (`100 %`)** (`39 SDPB + 5 pROM + 12 pROMX9`) | **`56 / 56` (`100 %`)** (`39 SDPB + 5 pROM + 12 pROMX9`) |
 | **DSP** | **`26,5 / 28` (`95 %`)** | **`26,5 / 28` (`95 %`)** |
-| **Consommation totale** | **`505,929 mW`** | **`505,954 mW`** |
+| **Consommation totale** | **`505,919 mW`** | **`505,919 mW`** |

@@ -187,14 +187,12 @@ module raisr_3x (
             reg [8:0] gx_p3 /* synthesis syn_srlstyle = "registers" */;
             reg [8:0] gx_p4 /* synthesis syn_srlstyle = "registers" */;
             reg [8:0] gx_p5 /* synthesis syn_srlstyle = "registers" */;
-            reg [8:0] gx_p6 /* synthesis syn_srlstyle = "registers" */;
             reg [8:0] gy_p0 /* synthesis syn_srlstyle = "registers" */;
             reg [8:0] gy_p1 /* synthesis syn_srlstyle = "registers" */;
             reg [8:0] gy_p2 /* synthesis syn_srlstyle = "registers" */;
             reg [8:0] gy_p3 /* synthesis syn_srlstyle = "registers" */;
             reg [8:0] gy_p4 /* synthesis syn_srlstyle = "registers" */;
             reg [8:0] gy_p5 /* synthesis syn_srlstyle = "registers" */;
-            reg [8:0] gy_p6 /* synthesis syn_srlstyle = "registers" */;
 
             wire [9:0] rx_sh1 = {1'b0, agx_2} << 1;
             wire [9:0] ry_sh1 = {1'b0, agy_2} << 1;
@@ -279,13 +277,13 @@ module raisr_3x (
                 len_s7[ri] <= lsum[9] ? 9'd256 : lsum[8:0];
 
                 gx_p0 <= gx_1;  gx_p1 <= gx_p0; gx_p2 <= gx_p1; gx_p3 <= gx_p2;
-                gx_p4 <= gx_p3; gx_p5 <= gx_p4; gx_p6 <= gx_p5;
+                gx_p4 <= gx_p3; gx_p5 <= gx_p4;
                 gy_p0 <= gy_1;  gy_p1 <= gy_p0; gy_p2 <= gy_p1; gy_p3 <= gy_p2;
-                gy_p4 <= gy_p3; gy_p5 <= gy_p4; gy_p6 <= gy_p5;
+                gy_p4 <= gy_p3; gy_p5 <= gy_p4;
             end
 
-            assign gx_s8[ri]  = gx_p6;
-            assign gy_s8[ri]  = gy_p6;
+            assign gx_s8[ri]  = gx_p5;
+            assign gy_s8[ri]  = gy_p5;
             assign len_s8[ri] = len_s7[ri];
         end
     endgenerate
@@ -560,8 +558,10 @@ module raisr_3x (
     reg [24:0] meta_s16 /* synthesis syn_srlstyle = "registers" */;
     wire [24:0] meta_ctr_out = meta_s16;
 
-    reg        is_ctr_11;
-    reg [7:0]  ctr_11, lo_11, hi_11;
+    reg        is_ctr_11 /* synthesis syn_preserve = 1 */;
+    reg [7:0]  ctr_11    /* synthesis syn_preserve = 1 */;
+    reg [7:0]  lo_11     /* synthesis syn_preserve = 1 */;
+    reg [7:0]  hi_11     /* synthesis syn_preserve = 1 */;
 
     // R3a: abs(dx), abs(dy), neg_x, zgrad, lbin
     reg [10:0] ax_3a, ay_3a;
@@ -623,7 +623,7 @@ module raisr_3x (
     reg signed [18:0] s10_2 /* synthesis syn_preserve = 1 */;
     reg signed [19:0] s11_0 /* synthesis syn_preserve = 1 */;
     reg signed [19:0] s11_2 /* synthesis syn_preserve = 1 */;
-    reg [7:0]         pred_11;
+    reg [7:0]         pred_11 /* synthesis syn_preserve = 1 */;
 
     // R3a/R3b: split |dx|, |dy| from compare/mux (kills -1.002 ns critical path -> >220 MHz!)
     wire [10:0] ax_abs_w = dx_2[10] ? (-dx_2) : dx_2;

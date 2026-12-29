@@ -11,7 +11,7 @@ Real-time **720p, 1080p and 1920×1440 (4:3)** HDMI output **with sound** and **
 
 ### Wave II — Real-Time 12-Tap RAISR Super-Resolution (1440p, 0 SDRAM)
 
-Decoded directly from the **10-bit TMDS wire** of `bench_cube` (`PIC_DELAY = 70`) on native `1×` (`720×480`) captures of *Mario Kart: Double Dash!!* (`+1.06 dB Y`) and *The Legend of Zelda: The Wind Waker* (`+2.37 dB Y`) — side by side against `SHARP` and the Dolphin 3× HD ground truth:
+Decoded directly from the **10-bit TMDS wire** of `bench_cube` (`PIC_DELAY = 70`) on native `1×` (`720×480`) captures of *Mario Kart: Double Dash!!* (`+1.23 dB Y`) and *The Legend of Zelda: The Wind Waker* (`+2.76 dB Y`) — side by side against `SHARP` and the Dolphin 3× HD ground truth:
 
 ![Wave II RAISR 1440p RTL comparison](docs/wave-ii-raisr.png)
 
@@ -88,8 +88,8 @@ Evaluated in exact fixed-point against Dolphin 3× HD ground truth across 6 unse
 
 | Game (480p → 1920×1440) | `SHARP` (RGB / Y) | **Wave II `RAISR` (RGB / Y)** | Gain (`ΔY` / `ΔRGB`) | Alignment |
 |---|---|---|---|---|
-| *Mario Kart: Double Dash!!* | 25.58 dB / 27.83 dB | **26.41 dB / 28.89 dB** | **`+1.06 dB Y`** / `+0.83 dB RGB` | `(1, 0)` (identical for `SHARP` & `RAISR`) |
-| *The Wind Waker* | 28.13 dB / 30.81 dB | **29.83 dB / 33.18 dB** | **`+2.37 dB Y`** / `+1.71 dB RGB` | **`(0, 0)` exact** |
+| *Mario Kart: Double Dash!!* | 25.58 dB / 27.83 dB | **26.54 dB / 29.05 dB** | **`+1.23 dB Y`** / `+0.96 dB RGB` | `(1, 0)` (identical for `SHARP` & `RAISR`) |
+| *The Wind Waker* | 28.13 dB / 30.81 dB | **30.07 dB / 33.58 dB** | **`+2.76 dB Y`** / `+1.94 dB RGB` | **`(0, 0)` exact** |
 
 ## 7 One-Click Presets
 
@@ -140,15 +140,15 @@ Constrained by `src/cube.sdc` (`clk = 178.017 MHz`, `clk54 = 53.999 MHz`):
 
 | Metric | Rev A | Rev B |
 |---|---|---|
-| **Max frequency `clk`** *(target `178.017 MHz`)* | **`178.114 MHz`** (`TNS = 0.000`) | **`178.174 MHz`** (`TNS = 0.000`) |
-| **Max frequency `clk54`** *(target `53.999 MHz`)* | **`74.540 MHz`** (`TNS = 0.000`) | **`77.319 MHz`** (`TNS = 0.000`) |
+| **Max frequency `clk`** *(target `178.017 MHz`)* | **`178.055 MHz`** (`TNS = 0.000`) | **`179.503 MHz`** (`TNS = 0.000`) |
+| **Max frequency `clk54`** *(target `53.999 MHz`)* | **`71.739 MHz`** (`TNS = 0.000`) | **`78.138 MHz`** (`TNS = 0.000`) |
 | **Timing violations (Setup / Hold)** | **`0 / 0`** | **`0 / 0`** |
-| **Total Power** | **`505.929 mW`** | **`505.954 mW`** |
+| **Total Power** | **`505.919 mW`** | **`505.919 mW`** |
 | **BSRAM** *(18 Kb blocks)* | **`56 / 56` (`100 %`)** (`39 SDPB + 5 pROM + 12 pROMX9`) | **`56 / 56` (`100 %`)** (`39 SDPB + 5 pROM + 12 pROMX9`) |
 | **DSP** | **`26.5 / 28` (`95 %`)** (`25 MULT12X12 + 1 MULTADDALU12X12 + 13 MULTALU27X18`) | **`26.5 / 28` (`95 %`)** (`25 MULT12X12 + 1 MULTADDALU12X12 + 13 MULTALU27X18`) |
-| **Logic** | `15,067 / 23,040` (`66 %`) · **`RAM16 = 0`** | `15,551 / 23,040` (`68 %`) · `RAM16 = 45` |
-| **Registers** | `16,223 / 23,280` (`70 %`) (`16,202 Logic + 21 I/O`) | `15,474 / 23,280` (`67 %`) (`15,453 Logic + 21 I/O`) |
-| **CLS** | `11,064 / 11,520` (`97 %`) | `10,985 / 11,520` (`96 %`) |
+| **Logic** | `15,066 / 23,040` (`66 %`) · **`RAM16 = 0`** | `15,476 / 23,040` (`68 %`) · `RAM16 = 45` |
+| **Registers** | `16,188 / 23,280` (`70 %`) (`16,167 Logic + 21 I/O`) | `15,439 / 23,280` (`67 %`) (`15,418 Logic + 21 I/O`) |
+| **CLS** | `10,988 / 11,520` (`96 %`) | `10,909 / 11,520` (`95 %`) |
 
 ### Docker Simulation Suite (`tools/test.sh` + `prim_sim.v`: `1,243 ok / 0 BAD`)
 
@@ -190,7 +190,7 @@ The GW5A-25 datasheet allows up to 2.0 Gbit/s per output lane pair.
 |---|---|---|
 | 1280×720 | ~0.74 Gbit/s | implemented & passes simulation + Gowin STA |
 | 1920×1080 | 1.49 Gbit/s | implemented & passes simulation + Gowin STA |
-| 1920×1440 (4:3) | ~1.78 Gbit/s | implemented & passes simulation + Gowin STA (**`178.114 / 178.174 MHz`** vs `178.017 MHz`, `TNS = 0.000`) |
+| 1920×1440 (4:3) | ~1.78 Gbit/s | implemented & passes simulation + Gowin STA (**`178.055 / 179.503 MHz`** vs `178.017 MHz`, `TNS = 0.000`) |
 | 2560×1440 | ~2.42 Gbit/s | not possible without an external HDMI TX (e.g., MS7210) |
 
 ## Hardware for Bring-Up
