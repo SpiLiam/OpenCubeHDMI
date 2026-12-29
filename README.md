@@ -1,21 +1,29 @@
 # OpenCubeHDMI
 
-720p, 1080p and 1920×1440 HDMI output **with sound** for the GameCube, on a Gowin GW5A-25 FPGA. [Version française](LISEZMOI.md)
+Real-time **720p, 1080p and 1920×1440 (4:3)** HDMI output **with sound** and **Wave II 12-tap RAISR super-resolution** (0 SDRAM) for the GameCube, on a Gowin **GW5A-25** FPGA. [Version française](LISEZMOI.md)
 
 > **Early work. Nothing here has run on a real board or with a real console yet.**
-> Everything below is checked in simulation and by the Gowin tool only. Do not buy parts or solder anything on the strength of it.
+> Everything below is verified in simulation (Verilator + Gowin `prim_sim.v`) and by standalone Gowin EDA static timing analysis only. Do not buy parts or solder anything on the strength of it alone.
 
-![The test picture](docs/test-picture.png)
+![OpenCubeHDMI test picture](docs/test-picture.png)
 
-### Wave I Presets, Multi-Game Validation & OSD Showcase (Real-Game Verilator TMDS)
+## Visual Showcase (Real-Game Verilator 10-Bit TMDS)
 
-Simulated from **12 real GameCube captures** (*Mario Kart: Double Dash!!*, *Wind Waker*, *Super Mario Sunshine*, *Luigi's Mansion*, *Metroid Prime*, *Star Fox Adventures*, *Pikmin 2*, *Sonic Heroes*, *Mario Party 5*, *Pokémon Colosseum*, *Tales of Symphonia*, *FF: Crystal Chronicles*) across `480p`/`480i`/`576p`/`576i` × `720p`/`1080p`/`1440p` — **[Wave I visual report (`docs/PRESETS.md`)](docs/PRESETS.md)** · **[12/12 multi-game compatibility matrix (`docs/COMPATIBILITY.md`)](docs/COMPATIBILITY.md)**:
+### Wave II — Real-Time 12-Tap RAISR Super-Resolution (1440p, 0 SDRAM)
 
-| One-Click Presets (`HD PURE` → `CRT BVM`) with 4× Loupe | 12-Game Decoded 10-Bit TMDS Showcase (`12/12 PASS`) |
+Decoded directly from the **10-bit TMDS wire** of `bench_cube` (`PIC_DELAY = 70`) on native `1×` (`720×480`) captures of *Mario Kart: Double Dash!!* (`+1.06 dB Y`) and *The Legend of Zelda: The Wind Waker* (`+2.37 dB Y`) — side by side against `SHARP` and the Dolphin 3× HD ground truth:
+
+![Wave II RAISR 1440p RTL comparison](docs/wave-ii-raisr.png)
+
+### One-Click Presets, 12-Game Validation & Live OSD
+
+Simulated from **12 real GameCube captures** (*Mario Kart: Double Dash!!*, *Wind Waker*, *Super Mario Sunshine*, *Luigi's Mansion*, *Metroid Prime*, *Star Fox Adventures*, *Pikmin 2*, *Sonic Heroes*, *Mario Party 5*, *Pokémon Colosseum*, *Tales of Symphonia*, *FF: Crystal Chronicles*) across `480p`/`480i`/`576p`/`576i` × `720p`/`1080p`/`1440p` — **[Presets visual report (`docs/PRESETS.md`)](docs/PRESETS.md)** · **[12/12 compatibility matrix (`docs/COMPATIBILITY.md`)](docs/COMPATIBILITY.md)**:
+
+| One-Click Presets (`HD PURE` → `HD RAISR` → `CRT BVM`) with 4× Loupe | 12-Game Wave II 10-Bit TMDS Showcase (`12/12 PASS`) |
 |---|---|
 | ![Presets demo](docs/presets-demo.gif) | ![12-game showcase](docs/games-showcase.gif) |
 
-| Live OSD Tour (`PRESET < CRT PVM >`) |
+| Live OSD Tour (`PRESET <HD RAISR>`) |
 |---|
 | ![OSD tour](docs/osd-tour.gif) |
 
@@ -23,7 +31,7 @@ Simulated from **12 real GameCube captures** (*Mario Kart: Double Dash!!*, *Wind
 
 Rendered directly from `src/menu_view.v`, `src/menu_text.v`, and `src/cube.v` blending over the simulated `480p → 1080p` frame:
 
-| Page 1 — Picture & Output | Page 2 — Color, Zoom, Audio Pro & Flash |
+| Page 1 — Picture & Output | Page 2 — Preset, Color, Zoom, Audio Pro & Flash |
 |---|---|
 | ![OSD Page 1](docs/osd-page1.png) | ![OSD Page 2](docs/osd-page2.png) |
 | **15 s Resolution Confirmation** | **2 s Mode-Change Toast HUD** |
@@ -31,82 +39,140 @@ Rendered directly from `src/menu_view.v`, `src/menu_text.v`, and `src/cube.v` bl
 
 ## Why
 
-The usual open-source HDMI mods for the GameCube output the console's own picture, up to 480p, and the television enlarges it. OpenCubeHDMI enlarges it inside the FPGA with sub-millisecond latency (no external SDRAM needed for line-buffered scaling), supporting **720p, 1080p and 1920×1440 (4:3)** with dynamic clock switching (`3× PLLA + DCS`), 1D color LUTs, Audio Pro DSP, a 2-page on-screen menu, SPI NOR Flash persistence, USB-C WebSerial control, and a zero-wire TV self-test generator.
+Most open-source GameCube HDMI mods forward the console's native resolution (up to 480p) and leave upscaling to the TV. OpenCubeHDMI upscales directly inside the FPGA with **sub-millisecond latency** and **zero external SDRAM**, supporting **720p, 1080p and 1920×1440 (4:3)** with dynamic clock switching (`3× PLLA + DCS`), **Wave II 12-tap learned RAISR super-resolution**, a **12-bit `9³×8` tetrahedral 3D LUT** with TPDF dithering, CRT bloom scanlines & phosphor masks, Audio Pro DSP, a 2-page on-screen menu, SPI NOR Flash persistence, USB-C WebSerial control, and a zero-wire TV self-test generator.
 
-## State
+## Status
 
-| Step | State |
+| Feature | State |
 |---|---|
-| HDMI transmitter (720p / 1080p / 1440p CVT-RB `+H/-V`, 50 & 60 Hz, Auto Game Mode, SPD `0x83`, HDMI 2.1 ALLM `0x81`, GCP `AVMUTE`, DVI mode, 32/48 kHz atomic Audio Pro) | works in simulation |
-| Read the GameCube digital port: 480p, 480i, 240p (263 & 262 lines, GBI/Swiss), and at 50 Hz 576p, 576i, 288p (312/313 lines) | works in simulation |
-| Upscaling in step with the console: **4:3 & 16:9**, **`SHARP` / `SMOOTH` / `CRISP` / `ULTRA`**, **54 MHz 2D Bayer de-dither + 2D CAS**, **FXAA-lite ±3 px AA**, **0-latency 5-dir ELA**, **bloom CRT scanlines & 6 masks**, **`9³×8` 12-bit tetrahedral 3D LUT + TPDF dither**, **5 zoom/crop modes** (`INT 2X` wrap-free on 40 rows), **9-bit `BT.601` / `BT.709` Full / TV Limited**, `BARS` / `GRID` / `PLUGE` / `CHECK` | works in simulation |
-| Translucent **2-page 14-row** GameCube-styled OSD (20 settings + 2 s mode-change toast HUD + live `AUD:48/32/NO` & stereo VU bars + per-mode auto-profiles + 15 s auto-revert + 30 s auto-hide), self-calibrating Joybus (`L+R+X+Y` open/close, `L+R+X+Y+D-pad` hotkeys, `0x41` Origin stick calibration, `S2` boot / `L+R+X+Y+Start` 3 s factory reset) | works in simulation |
-| Persistent settings in 8 MB SPI NOR Flash (`src/flash_cfg.v`, ping-pong 4 KB sectors `0x7FE000`/`0x7FF000`, CRC-16-CCITT, commit sentinel `0x5A`), USB-C UART telemetry/control (`src/uart_bridge.v` + `tools/opencube-ui.html`), and zero-wire TV self-test (`src/gc_synth.v` + `src/pll_self.v` + `src/top_selftest.v`) | works in simulation |
-| Dynamic `148.352 MHz` ↔ `178.022 MHz` clock switching (`3× PLLA + DCS`) | works with Gowin models |
-| Test on a Sipeed Tang Primer 25K Dock | waiting for the board |
-| Assign final console / audio / Joybus pins and connect a real GameCube | to do |
+| HDMI transmitter (720p / 1080p / 1440p CVT-RB `+H/-V`, 50 & 60 Hz, Auto Game Mode, SPD `0x83`, HDMI 2.1 ALLM `0x81`, GCP `AVMUTE`, DVI mode, atomic 32/48 kHz Audio Pro) | verified in simulation |
+| GameCube digital port receiver: 480p, 480i, 240p (263 & 262 lines, GBI/Swiss), and 50 Hz 576p, 576i, 288p (312/313 lines) | verified in simulation |
+| Line-buffered scaler (40 rows × 720 px, 0 SDRAM, `< 1 ms` latency): **4:3 & 16:9**, **`SHARP` / `SMOOTH` / `CRISP` / `ULTRA` (Wave II 12-tap RAISR)**, 54 MHz 2D Bayer de-dither + selectable 2D CAS, 0-latency 5-dir ELA, bloom CRT scanlines & 6 masks, **`9³×8` 12-bit tetrahedral 3D LUT + TPDF dither**, 5 zoom/crop modes (`INT 2X` wrap-free), 9-bit `BT.601`/`BT.709` Full/TV Limited, `BARS`/`GRID`/`PLUGE`/`CHECK` | verified in simulation + Gowin STA (Rev A & Rev B) |
+| Translucent **2-page 14-row** OSD (7 one-click presets, 2 s mode toast, live `AUD:48/32/NO` + stereo VU bars, 3 per-mode auto-profiles, 15 s auto-revert, 30 s auto-hide) + GCVideo-safe Joybus (`L+R+X+Y`, `0x41` Origin auto-calibration, `S2` / `L+R+X+Y+Start` 3 s factory reset) | verified in simulation |
+| 8 MB SPI NOR Flash persistence (`src/flash_cfg.v`, ping-pong 4 KB sectors `0x7FE000`/`0x7FF000`, CRC-16-CCITT, sentinel `0x5A`), USB-C UART bridge & WebSerial UI (`src/uart_bridge.v`, `tools/opencube-ui.html`), zero-wire TV self-test (`src/gc_synth.v`, `src/pll_self.v`, `src/top_selftest.v`) | verified in simulation |
+| Dynamic `148.352 MHz` ↔ `178.022 MHz` clock switching (`3× PLLA + DCS`) | verified with Gowin models |
+| Bring-up on Sipeed Tang Primer 25K Dock | waiting for board |
+| Final console / audio / Joybus / Flash / UART pin assignment & real GameCube test | to do |
 | Flicker-free 3D motion-adaptive 480i (optional SDRAM) | to do |
 
-### Features & Architecture
+## Wave II — Real-Time 12-Tap RAISR Super-Resolution (0 SDRAM)
 
-- **Line-buffered scaler (`< 1 ms` latency, no SDRAM):** `15×` `1024×16` `SDPB` (`READ_MODE=1`) banks per half (**30 BSRAMs** total, **40 console rows × 720 px** ring buffer — fixes `INT 2X` `480p → 1080p` wrap!) with per-bank `OCE` output-register gating.
-- **Dynamic clock switching:** `pll_cube.v` drives `148.352 MHz` (`54 × 250 / 91`) for 720p (`half=1`) / 1080p and `178.022 MHz` (`54 × 300 / 91`) for 1920×1440 via `3× PLLA + DCS`, with a 64-cycle `wake_cnt` stability filter and registered `second_rst` / `locked_r`.
-- **Wave I Image Processing (`src/pre_filter.v`, `src/enlarge.v`, `src/fxaa_lite.v`, `src/color_lut3d.v`, `PIC_DELAY = 67`):**
-  - **Aspect & Zoom/Crop:** `4:3` and `16:9` widescreen (edge-to-edge on 720p / 1080p), plus **`FIT` / `INT` / `CROP640` / `CROP704` / `GBP`** (`240×160` integer scaling).
-  - **54 MHz Pre-Filter (`pre_filter.v`):** 2D Bayer RGB565 de-dithering + isotropic halo-free 2D CAS luma sharpening before line-buffer storage.
-  - **Edges & Anti-Aliasing:** `SHARP`, `SMOOTH`, **`CRISP`** (4-tap clamped Catmull-Rom + luma-guided chroma snap), and **`ULTRA`** (adds **`fxaa_lite.v`** ±3 px wide-span morphological AA on 6× `2048×8` `SDPB`s, 0 DSP).
-  - **Deinterlacing (`480i` / `576i`):** Bob or **0-latency 5-direction virtual-midline ELA**.
-  - **Colour matrix, 3D LUT & TPDF:** selectable **9-bit `BT.601` / `BT.709`**, **Full `0–255`** or **TV Limited `16–235`**, conflict-free **`9×9×9 × 8` 12-bit tetrahedral 3D LUT** (`12× pROMX9`: `OFF` / `CRT 2.4` / `JP 9300K` / `WARM D55` / `GBA/GBP` / `BOOST` / `VIVID` / `DMG`), and **TPDF `12 → 8`-bit dithering** eliminating sky/gradient banding.
-  - **CRT scanlines & phosphor masks:** phase-locked raised-cosine profile (`OFF` / `LOW` / `MED` / `HIGH`) with **bloom preservation** on bright areas, plus 0-DSP/0-BSRAM **`OFF` / `GRILLE` / `SLOT` / `SHADOW` / `RGB 3PX` / `LCD GRID`** masks.
-  - **Built-in calibration patterns:** `BARS`, `GRID`, `PLUGE` (fixed 720p/1080p/1440p & Full/TV levels), and `CHECK`, usable even without a console signal.
+Wave II replaces the Wave I `fxaa_lite.v` post-pass with a **pure fixed-point 12-tap learned RAISR / Learned-EASU luminance upscaler** running at 1 pixel/clock inside the exact **56/56 BSRAM** and **26.5/28 DSP** budget of the GW5A-25 — closing **≥ 178.017 MHz (`TNS = 0.000`)** on **both Rev A and Rev B** from the exact same RTL (`PIC_DELAY = 70`).
+
+### Architecture
+
+- **`src/raisr_3x.v` (22-clock latency after `c_d1`, `+18` clocks vs `mixed`):**
+  - **0-DSP gradient, coherence & 16-angle octant classifier:** 4-stage restoring `ratio_q4` + 17-entry `sq4` LUT (`agx_2`/`agy_2` from registered `gx_1`/`gy_1`) and pipelined `R3a/R3b` + 11-bit threshold priority encoder.
+  - **Pipelined `85/256` H/V blends:** `(5 × 17) / 256` one-adder-per-cycle stages in scalar registers (no wide multipliers).
+  - **6× 16-bit `sdpb16_delay #(.DELAY(12))`:** maps strictly to **1 physical BSRAM per bank** (6 BSRAMs total, **0 SSRAM** on GW5A Rev A) instead of 32-bit `SDPB` doubling.
+  - **12× `MULT12X12` signed MAC (`6.0 DSP`):** registered `PREG` + `OREG` + preserved fabric buffer FF (`p8_f`), preserved 2-input adder tree (`s9 → s10 → s11 → R11b >>> 7`), and **single-level strict `[min4, max4]` anti-ringing (`m = 0`) + `[16, 235]` studio-Y clamp**.
+- **`src/raisr_rom.v` (generated by `tools/raisr_rom.py`):** 512 × 12 `int8` weights (`sum == 128` verified on 512/512 buckets, indexed by `{phase_idx[2:0], angle_bin[3:0], len2_bin[1:0]}`) packed into **3× `512×36` synchronous `block_rom`s** (3 pROM BSRAMs).
+- **`src/enlarge.v` & `src/line_buf.v`:** zero-extra-BSRAM **idle-cycle 4-row read** on the existing 40-row `even_buf`/`odd_buf` ring buffer (`30 SDPB` BSRAMs), exact 20-clock `fcx_pipe` alignment, and constant `col_span_r` per zoom mode.
+- **`src/pre_filter.v` (`cas_en`):** keeps 2D Bayer RGB565 de-dithering active in all filtered modes, while gating 1× 2D CAS to `CRISP` (`edge54 == 2'd2`) so `ULTRA` / `HD RAISR` avoid 1× CAS pre-ringing ahead of RAISR.
+
+### Out-of-Sample Benchmark (6 Held-Out Games, Trained on 18 Disjoint Live-3D Games)
+
+Evaluated in exact fixed-point against Dolphin 3× HD ground truth across 6 unseen games (*Mario Kart: Double Dash!!*, *Wind Waker*, *Metroid Prime*, *Pikmin 2*, *Sonic Heroes*, *Super Mario Sunshine*):
+
+| Input | Algorithm | PSNR-RGB | PSNR-Y | SSIM-RGB | SSIM-Y | JAG Ratio | Edge-PSNR-Y | Halo |
+|---|---|---|---|---|---|---|---|---|
+| `gc_ycbcr422` | Wave I (`ultra` / FXAA-lite) | 27.73 dB | 28.62 dB | 0.9045 | 0.9181 | 0.8420 | 19.10 dB | 0.0475 |
+| `gc_ycbcr422` | W2 T1 (`MuLUT`) | 29.81 dB | 30.92 dB | 0.9299 | 0.9444 | 0.6611 | 21.52 dB | 0.0102 |
+| `gc_ycbcr422` | W2 T2 (`FSR-EASU`) | 29.82 dB | 30.94 dB | 0.9300 | 0.9434 | 0.6514 | 21.60 dB | 0.0059 |
+| `gc_ycbcr422` | **B1 (`RAISR m=0`, implemented)** | **29.93 dB (`+2.20`)** | **31.08 dB (`+2.45`)** | **0.9314** | **0.9451** | **0.6565 (`-22.0 %`)** | **21.71 dB (`+2.61`)** | **0.0071 (`-85 %`)** |
+| `gc_rgb565_bayer` | Wave I (`ultra` / FXAA-lite) | 26.91 dB | 28.00 dB | 0.8972 | 0.9135 | 0.9094 | 18.98 dB | 0.0417 |
+| `gc_rgb565_bayer` | W2 T2 (`FSR-EASU`) | 28.65 dB | 30.00 dB | 0.9037 | 0.9303 | 0.6965 | 21.50 dB | 0.0052 |
+| `gc_rgb565_bayer` | **B1 (`RAISR m=0`, implemented)** | **28.76 dB (`+1.85`)** | **30.16 dB (`+2.16`)** | **0.9076** | **0.9346** | **0.7178 (`-21.1 %`)** | **21.61 dB (`+2.63`)** | **0.0062 (`-85 %`)** |
+
+### Real-Game 1440p 10-Bit TMDS RTL Verification (`PIC_DELAY = 70`)
+
+| Game (480p → 1920×1440) | `SHARP` (RGB / Y) | **Wave II `RAISR` (RGB / Y)** | Gain (`ΔY` / `ΔRGB`) | Alignment |
+|---|---|---|---|---|
+| *Mario Kart: Double Dash!!* | 25.58 dB / 27.83 dB | **26.41 dB / 28.89 dB** | **`+1.06 dB Y`** / `+0.83 dB RGB` | `(1, 0)` (identical for `SHARP` & `RAISR`) |
+| *The Wind Waker* | 28.13 dB / 30.81 dB | **29.83 dB / 33.18 dB** | **`+2.37 dB Y`** / `+1.71 dB RGB` | **`(0, 0)` exact** |
+
+## 7 One-Click Presets
+
+Accessible from **OSD Page 2 `[2/2]` → `PRESET`** (press **`L` / `R` / `Z`** to toggle pages) or instantaneously over **USB-C WebSerial** (`tools/opencube-ui.html`, UART `q1..q7`). Any manual image tweak automatically switches back to `CUSTOM` (`0`). Values below match `src/menu.v` verbatim:
+
+| ID / UART | OSD Name | `EDGES` | `SCAN` | `MASK` | `COLOR` (3D LUT) | `ZOOM` | Description |
+|---|---|---|---|---|---|---|---|
+| `0` | `< CUSTOM >` | manual | manual | manual | manual | manual | User-customized combination |
+| `1` / `q1` | `< HD PURE>` | `SHARP` | `OFF` | `OFF` | `OFF` | `FIT` | Raw square-pixel digital image, zero filtering |
+| `2` / `q2` | `<HD ULTRA>` | `ULTRA` (RAISR) | `OFF` | `OFF` | `VIVID` | `FIT` | Wave II 12-tap RAISR + 2D Bayer de-dither + `VIVID` 3D LUT + TPDF |
+| `3` / `q3` | `< CRT PVM>` | `CRISP` | `MED` | `GRILLE` | `CRT 2.4` | `FIT` | Pro Trinitron/PVM look (bloom scanlines + vertical aperture grille) |
+| `4` / `q4` | `< CRT TV >` | `SMOOTH` | `LOW` | `SLOT` | `WARM D55` | `FIT` | Warm living-room shadow/slot-mask CRT |
+| `5` / `q5` | `< CRT BVM>` | `SHARP` | `HIGH` | `RGB 3PX` | `CRT 2.4` | `FIT` | Sharp broadcast monitor with RGB phosphor triads |
+| `6` / `q6` | `< GBP LCD>` | `SHARP` | `OFF` | `LCD GRD` | `GBA/GBP` | `GBP` | Game Boy Player integer crop + LCD grid & handheld palette |
+| `7` / `q7` | `<HD RAISR>` | `ULTRA` (RAISR) | `OFF` | `OFF` | `OFF` | `FIT` | Wave II 12-tap RAISR with **neutral color** (`color_prof = 0`) |
+
+All presets default to `DEINT = ELA`, `RANGE = FULL (0–255)`, and `MATRIX = BT.601`.
+
+## Full System Architecture
+
+- **Line-buffered scaler (`< 1 ms` latency, 0 SDRAM):** `15×` `1024×16` `SDPB` (`READ_MODE=1`) banks per half (**30 BSRAMs**, **40 console rows × 720 px** ring buffer — wrap-free `INT 2X` in `480p → 1080p`) with per-bank `OCE` gating and idle-cycle 4-row RAISR read.
+- **Dynamic clock switching (`src/pll_cube.v`):** `148.352 MHz` (`54 × 250 / 91`) for 720p (`half=1`) / 1080p and `178.022 MHz` (`54 × 300 / 91`) for 1920×1440 via `3× PLLA + DCS`, with 64-cycle `wake_cnt` stability filter and registered `second_rst` / `locked_r`.
+- **Image pipeline (`src/pre_filter.v`, `src/enlarge.v`, `src/raisr_3x.v`, `src/raisr_rom.v`, `src/color_lut3d.v`, `PIC_DELAY = 70`):**
+  - **Aspect & Zoom/Crop:** `4:3` and `16:9` widescreen, plus `FIT` / `INT` / `CROP640` / `CROP704` / `GBP`.
+  - **54 MHz pre-filter:** 2D Bayer RGB565 de-dithering + isotropic 2D CAS (`cas_en` active only in `CRISP` to prevent pre-ringing before RAISR).
+  - **Edges & SR:** `SHARP`, `SMOOTH`, `CRISP` (4-tap clamped Catmull-Rom + luma-guided chroma snap), and **`ULTRA` (Wave II 12-tap RAISR + `[min4, max4]` anti-ringing)**.
+  - **Deinterlacing (`480i` / `576i`):** Bob or 0-latency 5-direction virtual-midline ELA.
+  - **Color matrix, 3D LUT & TPDF:** 9-bit `BT.601`/`BT.709`, Full `0–255` or TV Limited `16–235`, **`9×9×9 × 8` 12-bit tetrahedral 3D LUT** (`12× pROMX9`: `OFF`, `CRT 2.4`, `JP 9300K`, `WARM D55`, `GBA/GBP`, `BOOST`, `VIVID`, `DMG`), and **TPDF `12 → 8`-bit dithering**.
+  - **CRT scanlines & phosphor masks:** phase-locked raised-cosine bloom scanlines (`OFF`/`LOW`/`MED`/`HIGH`) + 0-DSP/0-BSRAM `OFF`/`GRILLE`/`SLOT`/`SHADOW`/`RGB 3PX`/`LCD GRID` masks.
+  - **Calibration patterns:** `BARS`, `GRID`, `PLUGE` (720p/1080p/1440p & Full/TV levels), and `CHECK`.
 - **HDMI 1.4b / 2.1 & Audio Pro (`src/hdmi_tx.v`, `src/cube_sound.v`):**
-  - **4-bank audio FIFO**, **atomic 32 kHz / 48 kHz switching with hysteresis** (`N = 4096 / 6144`, dynamic IEC-60958 channel-status bits, `aud_flush`), exact **~1000 Hz ACR** (`CTS ≈ 74176 / 148352 / 178022`), pause watchdog, and selectable **0-BCLK GC / 1-BCLK Philips I2S**.
-  - **Audio Pro DSP:** channel routing (**`STEREO` / `SWAP` / `MONO` / `MUTE`** with pop-free ramp), digital gain **`-12..+12 dB`** on 1 time-multiplexed DSP multiplier (**bit-exact `0 dB` bypass**), soft-clipper (knee `±24576`), and pipelined leaky peak stereo **VU + clip** telemetry.
-  - **InfoFrames & sync:** **AVI Auto Game Mode & Underscan** (`PB1=0x12`, `PB3=0x88/0x84`, `PB5=0x30`, explicit `BT.601`/`BT.709` `PB2`), **SPD `0x83`** (`OpenCube` / `OpenCubeHDMI` / `Game`), **HDMI 2.1 ALLM `0x81`** (with explicit exit clear), **GCP `0x03` `AVMUTE`**, CVT-RB `+H/-V` polarity on 1440p, and DVI mode (0 Data Islands).
-- **2-page OSD, Flash, UART & Zero-Wire Self-Test (`src/menu.v`, `src/menu_view.v`, `src/pad.v`, `src/flash_cfg.v`, `src/uart_bridge.v`, `src/gc_synth.v`):**
-  - **2-page 14-row** translucent overlay fitting in the same single `menu_text` + `menu_font` BSRAM pair (`DELAY = 67`):
-    - **Page 1:** `SCREEN`, `ASPECT`, `EDGES`, `SCAN`, `MASK`, `DEINT`, `RANGE`, `HDMI`, `TEST`, `OK`.
-    - **Page 2:** `PRESET` (`CUSTOM` / `HD PURE` / `HD ULTRA` / `CRT PVM` / `CRT TV` / `CRT BVM` / `GBP LCD`), `COLOR`, `ZOOM`, `MATRIX`, `AUDIO`, `GAIN`, `I2S`, `AUTO PROF`, `SAVE`, `DEFAULTS`.
-    - Live `LOCK`/`PAD`/`AUD:48/32/NO` + stereo VU bargraph glyphs, **2 s mode-change toast HUD** (armed after initial lock), 3 cached **auto-profiles** (`480p/576p`, `480i/576i`, `240p/288p`), frozen atomic `prev_cfg` CDC snapshot, 15 s auto-revert, and 30 s auto-hide.
-  - **GCVideo-safe Joybus:** **`L+R+X+Y` 1 s** open/close and **`L+R+X+Y+D-pad`** quick hotkeys (no conflict with Melee / F-Zero GX / Swiss IGR `L+R+Z`), **`L`/`R`/`Z`** page toggle inside OSD, **`0x41` Origin** stick-drift auto-calibration, ±25 % skew tolerance, 4-sample EMI deglitch, disconnect watchdog, and **`S2` at boot / `L+R+X+Y+Start` 3 s** factory reset.
-  - **8 MB SPI NOR Flash (`flash_cfg.v`):** dual 4 KB ping-pong sectors (`0x7FE000` / `0x7FF000`), 16-byte append-only log (magic `0xC5`, `{ver, gen}`, 80-bit payload, CRC-16-CCITT, commit sentinel `0x5A`), fast-abort on `0xFF` at boot (`< 20 µs` when empty/unconnected).
-  - **USB-C UART bridge & WebSerial UI (`uart_bridge.v`, `tools/opencube-ui.html`):** 115200 8N1 `?` 69-byte status dump (incl. `Q<preset>`), 2-char live setters (`q1..q6` one-click presets), `s` Flash save, `X` factory reset, zero-dependency Chrome/Edge WebSerial UI.
-  - **Zero-wire real-TV self-test (`gc_synth.v`, `pll_self.v`, `top_selftest.v`):** `50 MHz × 27 / 25 = 54.000 MHz` (0 ppm) feeding synthetic `480p`/`240p`/`480i`/`240p262` + exact mod-3375 48/32 kHz audio NCO.
+  - 4-bank audio FIFO, atomic 32/48 kHz switching with hysteresis (`N = 4096 / 6144`, dynamic IEC-60958 bits, `aud_flush`), ~1000 Hz ACR (`CTS ≈ 74176 / 148352 / 178022`), pause watchdog, selectable 0-BCLK GC / 1-BCLK Philips I2S.
+  - Audio Pro DSP: `STEREO`/`SWAP`/`MONO`/`MUTE` (pop-free ramp), `-12..+12 dB` gain (bit-exact `0 dB` bypass), pipelined 3-stage soft-clipper (`±24576`), and leaky peak stereo VU + clip telemetry.
+  - AVI Auto Game Mode & Underscan (`PB1=0x12`, `PB3=0x88/0x84`, `PB5=0x30`, `BT.601`/`BT.709` `PB2`), SPD `0x83`, HDMI 2.1 ALLM `0x81`, GCP `0x03` `AVMUTE`, CVT-RB `+H/-V` on 1440p, and DVI mode.
+- **2-page OSD, Flash, UART & Self-Test (`src/menu.v`, `src/menu_view.v`, `src/pad.v`, `src/flash_cfg.v`, `src/uart_bridge.v`, `src/gc_synth.v`):**
+  - **Page 1:** `SCREEN`, `ASPECT`, `EDGES`, `SCAN`, `MASK`, `DEINT`, `RANGE`, `HDMI`, `TEST`, `OK`.
+  - **Page 2:** `PRESET` (1..7), `COLOR`, `ZOOM`, `MATRIX`, `AUDIO`, `GAIN`, `I2S`, `AUTO PROF`, `SAVE`, `DEFAULTS`.
+  - GCVideo-safe Joybus (`L+R+X+Y` 1 s open/close, `L+R+X+Y+D-pad` hotkeys, `L`/`R`/`Z` page toggle, `0x41` Origin stick calibration, ±25 % skew tolerance, 4-sample EMI deglitch, `S2` / `L+R+X+Y+Start` 3 s factory reset).
+  - 8 MB SPI NOR Flash ping-pong log (`0x7FE000`/`0x7FF000`, magic `0xC5`, CRC-16-CCITT, sentinel `0x5A`, `< 20 µs` abort when empty).
+  - USB-C UART bridge (`115200 8N1`, `?` 69-byte status dump, live setters `q1..q7`, `s` save, `X` factory reset) + zero-dependency WebSerial UI (`tools/opencube-ui.html`).
+  - Zero-wire TV self-test (`50 MHz × 27 / 25 = 54.000 MHz`, synthetic `480p`/`240p`/`480i`/`240p262` + mod-3375 48/32 kHz audio).
 
-### Verified Numbers
+## Verified Numbers
 
-**Gowin EDA V1.9.11.03 Education (`GW5A-LV25MG121NC1/I0`, `cube.sdc` constrained to `178.017 MHz`, Wave I `PIC_DELAY = 67`):**
+### Gowin EDA V1.9.11.03 Education (`GW5A-LV25MG121NC1/I0`, Wave II `PIC_DELAY = 70`, exact same RTL for Rev A & Rev B)
+
+Constrained by `src/cube.sdc` (`clk = 178.017 MHz`, `clk54 = 53.999 MHz`):
 
 | Metric | Rev A | Rev B |
 |---|---|---|
-| **Max frequency `clk`** *(target `178.017 MHz`)* | **`178.055 MHz`** (`TNS = 0.000`) | **`178.124 MHz`** (`TNS = 0.000`) |
-| **Max frequency `clk54`** *(target `53.999 MHz`)* | **`80.074 MHz`** | **`81.541 MHz`** |
-| **Timing violations (Setup / Hold)** | **`0`** (`TNS = 0.000`) | **`0`** (`TNS = 0.000`) |
-| **Total Power** | **`483.642 mW`** | **`483.500 mW`** |
-| **BSRAM** *(18 Kb blocks)* | **`53 / 56` (`95 %`)** (`39 SDPB + 2 pROM + 12 pROMX9`) | **`53 / 56` (`95 %`)** (`39 SDPB + 2 pROM + 12 pROMX9`) |
-| **DSP** | **`20.5 / 28` (`74 %`)** | **`20.5 / 28` (`74 %`)** |
-| **Logic / Registers** | `13,089 / 23,040` (`57 %`) · `12,898 / 23,280` (`56 %`) · `RAM16 = 0` | `13,347 / 23,040` (`58 %`) · `11,929 / 23,280` (`52 %`) · `RAM16 = 35` |
+| **Max frequency `clk`** *(target `178.017 MHz`)* | **`178.114 MHz`** (`TNS = 0.000`) | **`178.174 MHz`** (`TNS = 0.000`) |
+| **Max frequency `clk54`** *(target `53.999 MHz`)* | **`74.540 MHz`** (`TNS = 0.000`) | **`77.319 MHz`** (`TNS = 0.000`) |
+| **Timing violations (Setup / Hold)** | **`0 / 0`** | **`0 / 0`** |
+| **Total Power** | **`505.929 mW`** | **`505.954 mW`** |
+| **BSRAM** *(18 Kb blocks)* | **`56 / 56` (`100 %`)** (`39 SDPB + 5 pROM + 12 pROMX9`) | **`56 / 56` (`100 %`)** (`39 SDPB + 5 pROM + 12 pROMX9`) |
+| **DSP** | **`26.5 / 28` (`95 %`)** (`25 MULT12X12 + 1 MULTADDALU12X12 + 13 MULTALU27X18`) | **`26.5 / 28` (`95 %`)** (`25 MULT12X12 + 1 MULTADDALU12X12 + 13 MULTALU27X18`) |
+| **Logic** | `15,067 / 23,040` (`66 %`) · **`RAM16 = 0`** | `15,551 / 23,040` (`68 %`) · `RAM16 = 45` |
+| **Registers** | `16,223 / 23,280` (`70 %`) (`16,202 Logic + 21 I/O`) | `15,474 / 23,280` (`67 %`) (`15,453 Logic + 21 I/O`) |
+| **CLS** | `11,064 / 11,520` (`97 %`) | `10,985 / 11,520` (`96 %`) |
 
-**Docker simulation suite (`tools/test.sh` + `prim_sim.v`, `1,222` `ok`, `0` `BAD`):**
+### Docker Simulation Suite (`tools/test.sh` + `prim_sim.v`: `1,243 ok / 0 BAD`)
 
-- **HDMI test picture, Auto Game Mode & SPD** (`bench`): OK (`PB1=0x12`, `PB3=0x88`, `PB5=0x30`, SPD `0x83`).
-- **2-page OSD, Joybus & toast HUD** (`bench_menu`): **46/46 checks OK**.
-- **SPI NOR Flash ping-pong & CRC/power-loss recovery** (`bench_flash`): **6/6 checks OK**.
-- **USB-C UART bridge & live setters** (`bench_uart`): **14/14 checks OK**.
-- **Zero-wire `gc_synth → cube` lock & 48/32 kHz audio** (`bench_synth`): **4/4 checks OK**.
-- **Console → screen** (`720p`, `1080p`, `1440p` × 6 modes + `smooth` + live mode changes): **394/394 checks OK**.
-- **Wave D stress tests** (`16:9`, ACR `~1000 Hz`, `CRISP`, `ELA`, scanlines, `TV Limited`, `BARS`/`GRID`, pause recovery, live `1080p → 720p`): **179/179 checks OK**.
-- **Wave E tests** (`240p` 262-line, `32 kHz`, `ALLM 0x81`, `MASK`, `PLUGE`, `CHECK`): **105/105 checks OK**.
-- **Wave F hardening tests** (`720p`/`1440p` `240p262`, `SLOT`/`SHADOW` masks, `720p`/`TV` `PLUGE`, `DVI`, `1-BCLK` I2S, live `48↔32 kHz` switch): **147/147 checks OK**.
-- **Wave G ultimate image tests** (`BT.709`, `RGB 3PX`, `LCD GRID`, `color_lut` 1/5/7, `INT`/`CROP640`/`GBP` zoom): **162/162 checks OK**.
-- **Wave H Audio Pro tests** (`SWAP`, `MONO`, `MUTE`, `+6 dB`, `-6 dB`): **80/80 checks OK**.
-- **Wave I Ultra-Smooth & 3D LUT tests** (`ULTRA`, `fxaa_lite`, 12-bit `3D LUT VIVID`, wrap-free `INT 2X` 40-row): **55/55 checks OK**.
-- **Real multi-game validation** (`test/check.py --real` on 12 games across `480p`/`480i`/`576p`/`576i` × `720p`/`1080p`/`1440p`): **[12/12 PASS (`207/207` checks OK)](docs/COMPATIBILITY.md)**.
-- **Gowin primitive models** (`prim_sim.v`): `bench_pll`, `bench_pll_cube` (`148.37 / 178.00 / 148.37 MHz`), `bench_top` (`3000/3000`), `bench_top_cube` (`3000/3000` in 1080p & 1440p), and `top_selftest` GW5A elaboration (`ok` with `-s GSR -s top_selftest`).
+- **HDMI test picture, Auto Game Mode & SPD** (`bench`): **18/18 ok**.
+- **2-page OSD, Joybus, `HD RAISR` preset, toast HUD & `menu_view`** (`bench_menu`): **49/49 ok**.
+- **SPI NOR Flash ping-pong & CRC/power-loss recovery** (`bench_flash`): **6/6 ok**.
+- **USB-C UART bridge & live setters** (`bench_uart`): **17/17 ok**.
+- **Zero-wire `gc_synth → cube` lock & 48/32 kHz audio** (`bench_synth`): **4/4 ok**.
+- **Console → screen** (`720p`, `1080p`, `1440p` × 6 modes + `smooth` + 8 live mode changes): **394/394 ok**.
+- **Wave D** (`16:9`, ACR `~1000 Hz`, `CRISP`, `ELA`, scanlines, `TV Limited`, `BARS`/`GRID`, pause recovery, live `1080p → 720p`): **179/179 ok**.
+- **Wave E** (`240p` 262-line, `32 kHz`, `ALLM 0x81`, `MASK`, `PLUGE`, `CHECK`): **105/105 ok**.
+- **Wave F** (`720p`/`1440p` `240p262`, `SLOT`/`SHADOW`, `720p`/`TV` `PLUGE`, `DVI`, `1-BCLK` I2S, live `48↔32 kHz` switch): **147/147 ok**.
+- **Wave G** (`BT.709`, `RGB 3PX`, `LCD GRID`, `color_lut` 1/5/7, `INT`/`CROP640`/`GBP` zoom): **162/162 ok**.
+- **Wave H Audio Pro** (`SWAP`, `MONO`, `MUTE`, `+6 dB`, `-6 dB`): **80/80 ok**.
+- **Wave I / II** (`INT 2X` 40-row wrap-free, `1080p_ultra`, `1440p_ultra`, `1080p_ultra_vivid` with Wave II RAISR + 12-bit 3D LUT): **74/74 ok**.
+- **Gowin primitive models (`prim_sim.v`)**: **8/8 ok** (`bench_pll`, `bench_pll_cube` `148.37 / 178.00 / 148.37 MHz`, `bench_top` `3000/3000`, `bench_top_cube` `3000/3000` in 1080p & 1440p, `top_selftest` GW5A elaboration).
+- **Real-game 1440p TMDS RTL verification** (*mkdd*, *ww*, `sharp` & `ultra/RAISR`): **4/4 ok** (`1,247 ok / 0 BAD` combined).
+- **12-game Wave II compatibility matrix** (`test/check.py --real` across `480p`/`480i`/`576p`/`576i` × `720p`/`1080p`/`1440p`): **[12/12 PASS (`207/207` checks)](docs/COMPATIBILITY.md)**.
 
-The screen's clock is derived from the console's 54 MHz (`× 250 / 91` for 720p/1080p, `× 300 / 91` for 1440p), so in 480p and 480i both pictures last exactly as long: no skipped picture and less than 1 ms of delay. For modes that do not fit an exact integer number of standard lines, the invisible border adjusts slightly:
+### Supported Console & HDMI Timing Table
 
-| Console | Pictures / s | 720p total | 1080p total | 1440p total |
+The output clock is derived directly from the console's 54 MHz (`× 250 / 91` for 720p/1080p, `× 300 / 91` for 1440p), keeping frame durations locked with `< 1 ms` latency and zero dropped frames:
+
+| Console | Frames / s | 720p total | 1080p total | 1440p total |
 |---|---|---|---|---|
 | 480p, 480i | 59.94 | 1650 × 750 | 2200 × 1125 | 2000 × 1485 |
 | 240p | 59.83 | 1662 × 746 | 2216 × 1119 | 2016 × 1476 |
@@ -114,47 +180,65 @@ The screen's clock is derived from the console's 54 MHz (`× 250 / 91` for 720p/
 | 576p, 576i | 50.00 | 1978 × 750 | 2635 × 1126 | 2372 × 1501 |
 | 288p | 50.08 | 1954 × 758 | 2652 × 1117 | 2351 × 1512 |
 
-Known doubts: in 576i, field polarity comes from libogc2's timing tables and must be confirmed on a real console. `1920×1440` is non-standard on consumer TVs, so some displays may reject it (the 15 s auto-revert protects against black screens).
+Known doubts: in 576i, field polarity follows libogc2's timing tables and must be confirmed on a real console. `1920×1440` is non-standard on consumer TVs (the 15 s auto-revert protects against black screens).
 
 ## Beyond 1080p
 
-The chip's datasheet allows up to 2.0 Gbit/s on each output pair.
+The GW5A-25 datasheet allows up to 2.0 Gbit/s per output lane pair.
 
-| Picture, 60 Hz | On each pair | Status |
+| Picture, 60 Hz | Per lane pair | Status |
 |---|---|---|
-| 1280×720 | ~0.74 Gbit/s | implemented & passes simulation + Gowin |
-| 1920×1080 | 1.49 Gbit/s | implemented & passes simulation + Gowin |
-| 1920×1440 (4:3) | ~1.78 Gbit/s | implemented & passes simulation + Gowin (`178.055 / 178.124 MHz` vs `178.017 MHz`, `TNS = 0.000`) |
+| 1280×720 | ~0.74 Gbit/s | implemented & passes simulation + Gowin STA |
+| 1920×1080 | 1.49 Gbit/s | implemented & passes simulation + Gowin STA |
+| 1920×1440 (4:3) | ~1.78 Gbit/s | implemented & passes simulation + Gowin STA (**`178.114 / 178.174 MHz`** vs `178.017 MHz`, `TNS = 0.000`) |
 | 2560×1440 | ~2.42 Gbit/s | not possible without an external HDMI TX (e.g., MS7210) |
 
-## Hardware for the test
+## Hardware for Bring-Up
 
-- Sipeed Tang Primer 25K with its Dock
-- Sipeed PMOD DVI module, on the connector whose pins are in [src/primer25k.cst](src/primer25k.cst)
+- Sipeed Tang Primer 25K with its Dock (Rev A or Rev B — both pass timing closure from the exact same RTL)
+- Sipeed PMOD DVI module on the connector defined in [src/primer25k.cst](src/primer25k.cst)
 
-> **Important pin warning:** `src/cube_room.cst` currently maps `clk54` to pin **`E2`** (the Tang Primer 25K Dock's onboard **50 MHz** oscillator) purely for timing and area measurement. Before wiring a real GameCube, `clk54` must be moved to a free **`GCLKT` / `PLL_T_IN`** pin (e.g. `C11` on PMOD 1 or `E11` on PMOD 2) alongside the console digital AV, audio, Joybus, UART, and Flash pins.
+> **Important pin warning:** `src/cube_room.cst` currently maps `clk54` to pin **`E2`** (the Tang Primer 25K Dock's onboard **50 MHz** oscillator) purely for timing and area measurement. Before wiring a real GameCube, move `clk54` to a free **`GCLKT` / `PLL_T_IN`** pin (e.g. `C11` on PMOD 1 or `E11` on PMOD 2) alongside the console digital AV, audio, Joybus, UART, and Flash pins.
 
-## Build the file for the board
+## Build & Test
 
-With [GOWIN EDA Education](https://www.gowinsemi.com/en/support/download_eda/), from this folder:
+With [GOWIN EDA Education](https://www.gowinsemi.com/en/support/download_eda/):
 
 ```sh
 gw_sh tools/gowin.tcl A          # or B, test picture only
-gw_sh tools/gowin_cube.tcl A     # or B, full design (timing & resource audit; see pin warning above)
+gw_sh tools/gowin_cube.tcl A     # or B, full Wave II design (timing & resource audit)
 ```
 
-## Run the checks
-
-Only Docker is needed:
+With Docker:
 
 ```sh
 tools/run.sh test
-GOWIN_IDE=/path/to/gowin/IDE tools/run.sh test      # adds the whole design with Gowin's models
-OSS_CAD=/path/to/oss-cad-suite tools/run.sh speed   # speed with the open tools
+GOWIN_IDE=/path/to/gowin/IDE tools/run.sh test      # adds Gowin prim_sim.v checks
+OSS_CAD=/path/to/oss-cad-suite tools/run.sh speed   # open-source synthesis speed check
 ```
+
+## Repository Map
+
+| Path | Role |
+|---|---|
+| `src/cube.v`, `src/top_cube.v`, `src/pll_cube.v` | Top-level integration (`PIC_DELAY = 70`), `3× PLLA + DCS` clock switching |
+| `src/cube_port.v`, `src/formats.v` | GameCube digital video port decoder & HDMI/CVT-RB timing tables |
+| `src/pre_filter.v`, `src/line_buf.v`, `src/enlarge.v` | 54 MHz Bayer de-dither / gated 2D CAS, 40-row `SDPB` ring buffer, scaler & ELA |
+| `src/raisr_3x.v`, `src/raisr_rom.v`, `tools/raisr_rom.py` | Wave II 12-tap learned RAISR upscaler, `6× sdpb16_delay`, `3× 512×36` weight ROM & generator |
+| `src/color_lut3d.v`, `tools/color_lut3d.py` | `9³×8` 12-bit tetrahedral 3D LUT (`12× pROMX9`) + TPDF dithering |
+| `src/hdmi_tx.v`, `src/cube_sound.v` | HDMI 1.4b/2.1 transmitter, InfoFrames & Audio Pro DSP |
+| `src/menu.v`, `src/menu_view.v`, `src/menu_text.v`, `src/pad.v`, `tools/menu.py` | 2-page OSD (7 presets), Joybus controller & font/text generator |
+| `src/flash_cfg.v`, `src/uart_bridge.v`, `tools/opencube-ui.html` | Ping-pong SPI NOR Flash, UART bridge & WebSerial UI |
+| `src/gc_synth.v`, `src/pll_self.v`, `src/top_selftest.v` | Zero-wire TV self-test generator (`50 MHz → 54.000 MHz`) |
+| `src/cube.sdc`, `src/cube_room.cst`, `src/primer25k.cst` | Timing & pin constraints (see `E2` warning above) |
+| `test/bench*.v`, `test/check.py`, `test/console.py`, `test/modes.py` | Verilator testbenches, TMDS decoder/checker & GC stream generator |
+| `tools/test.sh`, `tools/run.sh`, `tools/gowin*.tcl` | Full CI simulation & Gowin build scripts |
+| `docs/` | Visual reports, Wave II RAISR comparison, 12-game matrix & OSD captures |
+
+*(Legacy `src/color_lut.v`, `src/pattern.v`, `src/pair.v`, `src/pll.v`, `src/top.v`, `src/timing.sdc`, `src/open_tools.cst`, `tools/color_lut.py`, `tools/speed.sh`, and `tools/Dockerfile` remain for the standalone test-picture build and open-tools speed check.)*
 
 ## Licence
 
-[CERN-OHL-S-2.0](LICENSE): use it, change it, sell it, but publish your changes under the same licence.
+[CERN-OHL-S-2.0](LICENSE): you may use, modify, and sell this design provided modifications are published under the same licence.
 
-An independent project, not linked to or approved by Nintendo. GameCube is a trademark of Nintendo.
+An independent project, not affiliated with or endorsed by Nintendo. GameCube is a trademark of Nintendo.

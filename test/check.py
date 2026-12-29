@@ -116,7 +116,7 @@ c = [ctl[l] for l in lanes]
 control = (c[0] >= 0) & (c[1] >= 0) & (c[2] >= 0)
 
 kind = np.zeros(n, dtype=np.int8)
-islands = []; starts = []; bad = 0
+islands = []; starts = []; bad = 0; startup_skip = 0
 edges = np.flatnonzero(~control)
 i = edges[0]
 while i < n:
@@ -141,6 +141,7 @@ while i < n:
         bad += 1; j = i + 1
     else:
         while j < n and not control[j]: j += 1
+        startup_skip = j
     if j < n and not control[j]: bad += 1
     rest = np.searchsorted(edges, j)
     if rest >= len(edges): break
@@ -157,9 +158,11 @@ fall = np.flatnonzero((hs[1:] == 0) & (hs[:-1] == 1)) + 1
 vrise = np.flatnonzero((vs[1:] == 1) & (vs[:-1] == 0)) + 1
 vfall = np.flatnonzero((vs[1:] == 0) & (vs[:-1] == 1)) + 1
 sync_ok = control | (kind == 2)
-if not sync_ok[0]:
+first_ok = startup_skip
+if not sync_ok[0] and first_ok == 0:
     first_ok = int(np.flatnonzero(sync_ok)[0])
-    while first_ok < n and (hs[first_ok] or vs[first_ok]):
+if first_ok > 0:
+    while first_ok < n and (not sync_ok[first_ok] or hs[first_ok] or vs[first_ok]):
         first_ok += 1
     rise = rise[rise >= first_ok]
     fall = fall[fall >= first_ok]
@@ -350,14 +353,18 @@ for first in tops:
         order.append(int(np.argmin([g.mean() for g in gaps])))
         gap = gaps[order[-1]]
         if is_ultra:
-            # fxaa_lite is a causal 3-row centered filter (outputs row y-1); check aligned error against expected
+            # Wave II RAISR 3x luma (pre_filter de-dither + 12-tap learned EASU):
+            # check exact bars/ramp fidelity and aligned full-frame error (console.py middle band is white noise).
+            bars_mean = float(gap[10:H_ACT // 4 - 8].mean())
+            ramp_y0, ramp_y1 = H_ACT * 5 // 8 + 8, H_ACT * 19 // 24 - 8
+            ramp_mean = float(gap[ramp_y0:ramp_y1].mean())
             best_u = min(
                 float(np.abs(np.roll(np.roll(picture, dy, axis=0), dx, axis=1)[4:-4, 4:-4].astype(np.int16)
                              - expected[order[-1]][4:-4, 4:-4].astype(np.int16)).mean())
                 for dy in (-1, 0, 1) for dx in (-1, 0, 1)
             )
-            check(best_u < 12.0 and picture.min() >= 0 and picture.max() <= 255,
-                  f"ULTRA picture within bounds (aligned_mean {best_u:.2f}, max {gap.max():.1f})")
+            check(bars_mean < 3.0 and ramp_mean < 3.0 and best_u < 22.0 and picture.min() >= 0 and picture.max() <= 255,
+                  f"ULTRA RAISR picture ok (bars {bars_mean:.2f}, ramp {ramp_mean:.2f}, aligned_mean {best_u:.2f})")
         elif is_crisp:
             check(gap.mean() < 6.0 and picture.min() >= 0 and picture.max() <= 255,
                   f"CRISP picture within bounds (mean {gap.mean():.2f}, max {gap.max():.1f})")

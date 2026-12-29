@@ -406,6 +406,20 @@ module hdmi_tx #(
     reg       want_avi_hit, want_snd_hit, want_spd_hit, want_allm_hit, want_gcp_hit;
     reg       want_clock, want_avi, want_sound, want_spd, want_allm, want_gcp;
     reg       is_sample, is_clock, is_avi, is_sound, is_spd, is_allm, is_gcp, chosen, loaded, line_new;
+    reg       is_gcp_s0    /* synthesis syn_preserve = 1 */;
+    reg       is_gcp_s1    /* synthesis syn_preserve = 1 */;
+    reg       is_gcp_s2    /* synthesis syn_preserve = 1 */;
+    reg       is_gcp_s3    /* synthesis syn_preserve = 1 */;
+    reg       is_clock_s0  /* synthesis syn_preserve = 1 */;
+    reg       is_clock_s1  /* synthesis syn_preserve = 1 */;
+    reg       is_clock_s2  /* synthesis syn_preserve = 1 */;
+    reg       is_clock_s3  /* synthesis syn_preserve = 1 */;
+    reg       is_sample_s0 /* synthesis syn_preserve = 1 */;
+    reg       is_sample_s1 /* synthesis syn_preserve = 1 */;
+    reg       is_spd_s0    /* synthesis syn_preserve = 1 */;
+    reg       is_spd_s1    /* synthesis syn_preserve = 1 */;
+    reg       is_spd_s2    /* synthesis syn_preserve = 1 */;
+    reg       is_spd_s3    /* synthesis syn_preserve = 1 */;
     wire [55:0] allm_sb = allm_t ? ALLM_SB0 : ALLM_SB0_OFF;
     wire [55:0] gcp_sb  = avmute_t ? GCP_SET : GCP_CLR;
     // Replicate load enable across packet sub-registers to slash CE fanout at 178+ MHz.
@@ -476,13 +490,27 @@ module hdmi_tx #(
             chosen_s1a <= 1'b1; chosen_s1b <= 1'b1;
             chosen_s2a <= 1'b1; chosen_s2b <= 1'b1;
             chosen_s3a <= 1'b1; chosen_s3b <= 1'b1;
-            is_sample <= pair_ready;
-            is_gcp    <= !pair_ready && want_gcp;
-            is_clock  <= !pair_ready && !want_gcp && want_clock;
-            is_avi    <= !pair_ready && !want_gcp && !want_clock && want_avi;
-            is_sound  <= !pair_ready && !want_gcp && !want_clock && !want_avi && want_sound;
-            is_spd    <= !pair_ready && !want_gcp && !want_clock && !want_avi && !want_sound && want_spd;
-            is_allm   <= !pair_ready && !want_gcp && !want_clock && !want_avi && !want_sound && !want_spd && want_allm;
+            is_sample    <= pair_ready;
+            is_sample_s0 <= pair_ready;
+            is_sample_s1 <= pair_ready;
+            is_gcp       <= !pair_ready && want_gcp;
+            is_gcp_s0    <= !pair_ready && want_gcp;
+            is_gcp_s1    <= !pair_ready && want_gcp;
+            is_gcp_s2    <= !pair_ready && want_gcp;
+            is_gcp_s3    <= !pair_ready && want_gcp;
+            is_clock     <= !pair_ready && !want_gcp && want_clock;
+            is_clock_s0  <= !pair_ready && !want_gcp && want_clock;
+            is_clock_s1  <= !pair_ready && !want_gcp && want_clock;
+            is_clock_s2  <= !pair_ready && !want_gcp && want_clock;
+            is_clock_s3  <= !pair_ready && !want_gcp && want_clock;
+            is_avi       <= !pair_ready && !want_gcp && !want_clock && want_avi;
+            is_sound     <= !pair_ready && !want_gcp && !want_clock && !want_avi && want_sound;
+            is_spd       <= !pair_ready && !want_gcp && !want_clock && !want_avi && !want_sound && want_spd;
+            is_spd_s0    <= !pair_ready && !want_gcp && !want_clock && !want_avi && !want_sound && want_spd;
+            is_spd_s1    <= !pair_ready && !want_gcp && !want_clock && !want_avi && !want_sound && want_spd;
+            is_spd_s2    <= !pair_ready && !want_gcp && !want_clock && !want_avi && !want_sound && want_spd;
+            is_spd_s3    <= !pair_ready && !want_gcp && !want_clock && !want_avi && !want_sound && want_spd;
+            is_allm      <= !pair_ready && !want_gcp && !want_clock && !want_avi && !want_sound && !want_spd && want_allm;
         end
         if (chosen) begin
             if (is_gcp)   want_gcp   <= 1'b0;
@@ -508,42 +536,42 @@ module hdmi_tx #(
             head <= {1'b0, head[23:1]};
 
         if (chosen_s0a)
-            sub0[27:0] <= is_sample ? {4'h0, l0, 8'h00} : is_gcp ? gcp_sb[27:0] : is_clock ? clock_sub[27:0]
+            sub0[27:0] <= is_sample_s0 ? {4'h0, l0, 8'h00} : is_gcp_s0 ? gcp_sb[27:0] : is_clock_s0 ? clock_sub[27:0]
                         : is_avi ? {tv_range_t ? 4'h4 : 4'h8, shape_t, 8'h12, avi_sum}
                         : is_sound ? {12'd0, 8'h01, SND_SUM}
-                        : is_spd ? SPD_SB0[27:0] : is_allm ? allm_sb[27:0] : 28'd0;
+                        : is_spd_s0 ? SPD_SB0[27:0] : is_allm ? allm_sb[27:0] : 28'd0;
         else if (island_s0a && even_pkt)
             sub0[27:0] <= {sub0[29:28], sub0[27:2]};
         if (chosen_s0b)
-            sub0[55:28] <= is_sample ? {pr0, status0, 2'b00, pl0, status0, 2'b00, r0, 4'h0} : is_gcp ? gcp_sb[55:28]
-                         : is_clock ? clock_sub[55:28] : is_avi ? {8'h00, 8'h30, code_t, 4'h8}
-                         : is_spd ? SPD_SB0[55:28] : is_allm ? allm_sb[55:28] : 28'd0;
+            sub0[55:28] <= is_sample_s0 ? {pr0, status0, 2'b00, pl0, status0, 2'b00, r0, 4'h0} : is_gcp_s0 ? gcp_sb[55:28]
+                         : is_clock_s0 ? clock_sub[55:28] : is_avi ? {8'h00, 8'h30, code_t, 4'h8}
+                         : is_spd_s0 ? SPD_SB0[55:28] : is_allm ? allm_sb[55:28] : 28'd0;
         else if (island_s0b && even_pkt)
             sub0[55:28] <= {2'b00, sub0[55:30]};
         if (chosen_s1a)
-            sub1[27:0] <= is_sample ? {4'h0, l1, 8'h00} : is_gcp ? gcp_sb[27:0] : is_clock ? clock_sub[27:0]
-                        : is_spd ? SPD_SB1[27:0] : 28'd0;
+            sub1[27:0] <= is_sample_s1 ? {4'h0, l1, 8'h00} : is_gcp_s1 ? gcp_sb[27:0] : is_clock_s1 ? clock_sub[27:0]
+                        : is_spd_s1 ? SPD_SB1[27:0] : 28'd0;
         else if (island_s1a && even_pkt)
             sub1[27:0] <= {sub1[29:28], sub1[27:2]};
         if (chosen_s1b)
-            sub1[55:28] <= is_sample ? {pr1, status1, 2'b00, pl1, status1, 2'b00, r1, 4'h0} : is_gcp ? gcp_sb[55:28]
-                         : is_clock ? clock_sub[55:28] : is_spd ? SPD_SB1[55:28] : 28'd0;
+            sub1[55:28] <= is_sample_s1 ? {pr1, status1, 2'b00, pl1, status1, 2'b00, r1, 4'h0} : is_gcp_s1 ? gcp_sb[55:28]
+                         : is_clock_s1 ? clock_sub[55:28] : is_spd_s1 ? SPD_SB1[55:28] : 28'd0;
         else if (island_s1b && even_pkt)
             sub1[55:28] <= {2'b00, sub1[55:30]};
         if (chosen_s2a)
-            sub2[27:0] <= is_gcp ? gcp_sb[27:0] : is_clock ? clock_sub[27:0] : is_spd ? SPD_SB2[27:0] : 28'd0;
+            sub2[27:0] <= is_gcp_s2 ? gcp_sb[27:0] : is_clock_s2 ? clock_sub[27:0] : is_spd_s2 ? SPD_SB2[27:0] : 28'd0;
         else if (island_s2a && even_pkt)
             sub2[27:0] <= {sub2[29:28], sub2[27:2]};
         if (chosen_s2b)
-            sub2[55:28] <= is_gcp ? gcp_sb[55:28] : is_clock ? clock_sub[55:28] : is_spd ? SPD_SB2[55:28] : 28'd0;
+            sub2[55:28] <= is_gcp_s2 ? gcp_sb[55:28] : is_clock_s2 ? clock_sub[55:28] : is_spd_s2 ? SPD_SB2[55:28] : 28'd0;
         else if (island_s2b && even_pkt)
             sub2[55:28] <= {2'b00, sub2[55:30]};
         if (chosen_s3a)
-            sub3[27:0] <= is_gcp ? gcp_sb[27:0] : is_clock ? clock_sub[27:0] : is_spd ? SPD_SB3[27:0] : 28'd0;
+            sub3[27:0] <= is_gcp_s3 ? gcp_sb[27:0] : is_clock_s3 ? clock_sub[27:0] : is_spd_s3 ? SPD_SB3[27:0] : 28'd0;
         else if (island_s3a && even_pkt)
             sub3[27:0] <= {sub3[29:28], sub3[27:2]};
         if (chosen_s3b)
-            sub3[55:28] <= is_gcp ? gcp_sb[55:28] : is_clock ? clock_sub[55:28] : is_spd ? SPD_SB3[55:28] : 28'd0;
+            sub3[55:28] <= is_gcp_s3 ? gcp_sb[55:28] : is_clock_s3 ? clock_sub[55:28] : is_spd_s3 ? SPD_SB3[55:28] : 28'd0;
         else if (island_s3b && even_pkt)
             sub3[55:28] <= {2'b00, sub3[55:30]};
 

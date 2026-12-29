@@ -64,6 +64,7 @@
       <button onclick="applyPreset(4)">CRT TV</button>
       <button onclick="applyPreset(5)">CRT BVM</button>
       <button onclick="applyPreset(6)">GBP LCD</button>
+      <button onclick="applyPreset(7)">HD RAISR</button>
       <span id="bPreset" class="badge" style="margin-left:auto">PRESET: CUSTOM</span>
     </div>
   </div>
@@ -97,7 +98,7 @@ const ITEMS = [
   ['i', 'Audio I2S', ['GC 0-BCLK', 'Philips 1-BCLK']],
   ['f', 'Auto Profiles', ['OFF', 'ON']],
 ];
-const PRESETS = ['CUSTOM', 'HD PURE', 'HD ULTRA', 'CRT PVM', 'CRT TV', 'CRT BVM', 'GBP LCD'];
+const PRESETS = ['CUSTOM', 'HD PURE', 'HD ULTRA', 'CRT PVM', 'CRT TV', 'CRT BVM', 'GBP LCD', 'HD RAISR'];
 async function applyPreset(n) { await send(`q${n}`); setTimeout(() => send('?'), 120); }
 const MODES = ['240p60', '480i60', '480p60', 'NO SIG', '288p50', '576i50', '576p50', 'NO SIG'];
 const KEY_MAP = {R:'r',W:'w',E:'e',S:'k',M:'m',D:'d',T:'v',B:'b',C:'c',Z:'z',H:'h',P:'p',A:'a',G:'g',I:'i',F:'f'};

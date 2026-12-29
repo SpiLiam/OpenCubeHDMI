@@ -47,7 +47,7 @@ LEFT_TEXT = {
 
 # Bank 0 right-hand 10-char value strings (cols 14..23)
 BANK0_RIGHT = {
-    # PRESET 0..6 (cols 14..23 of rows 1..7, zero overlap with LEFT_TEXT cols 0..13!)
+    # PRESET 0..7 (cols 14..23 of rows 1..8, zero overlap with LEFT_TEXT cols 0..13!)
     1:  "< CUSTOM >",
     2:  "< HD PURE>",
     3:  "<HD ULTRA>",
@@ -55,8 +55,9 @@ BANK0_RIGHT = {
     5:  "< CRT TV >",
     6:  "< CRT BVM>",
     7:  "< GBP LCD>",
+    8:  "<HD RAISR>",
     # EDGES 3 (ULTRA)
-    8:  "< ULTRA  >",
+    9:  "< ULTRA  >",
     # MASK 4..5 (spare confirm rows)
     17: "< RGB 3PX>",
     18: "< LCD GRD>",

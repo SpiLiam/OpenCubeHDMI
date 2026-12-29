@@ -234,6 +234,16 @@ module bench_menu;
         send_poll(16'h0100); send_poll(16'h0000); // PRESET -> 3 (CRT PVM)
         check(preset == 3'd3 && edge_mode == 2'd2 && scan_mode == 2'd2 && mask_mode == 3'd1 && color_prof == 3'd1,
               "PRESET 3 (CRT PVM) applies edge=CRISP, scan=MED, mask=GRILLE, color=CRT2.4 in 1 click");
+        send_poll(16'h0100); send_poll(16'h0000); // PRESET -> 4
+        send_poll(16'h0100); send_poll(16'h0000); // PRESET -> 5
+        send_poll(16'h0100); send_poll(16'h0000); // PRESET -> 6
+        send_poll(16'h0100); send_poll(16'h0000); // PRESET -> 7 (HD RAISR)
+        check(preset == 3'd7 && edge_mode == 2'd3 && scan_mode == 2'd0 && mask_mode == 3'd0 && color_prof == 3'd0,
+              "PRESET 7 (HD RAISR) applies edge=ULTRA/RAISR, neutral color in 1 click");
+        send_poll(16'h0100); send_poll(16'h0000); // PRESET wraps 7 -> 1 (HD PURE)
+        send_poll(16'h0100); send_poll(16'h0000); // PRESET -> 2 (HD ULTRA)
+        send_poll(16'h0100); send_poll(16'h0000); // PRESET -> 3 (CRT PVM, color=1)
+        check(preset == 3'd3 && color_prof == 3'd1, "PRESET wraps 7 -> 1 -> 2 -> 3 cleanly");
         send_poll(16'h0004); send_poll(16'h0000); // line 1 COLOR
         send_poll(16'h0100); send_poll(16'h0000); // COLOR -> 2 (resets preset to 0 CUSTOM)
         send_poll(16'h0004); send_poll(16'h0000); // line 2 ZOOM

@@ -104,7 +104,7 @@ module cube_sound (
     reg [4:0]  gain;
     reg [3:0]  ramp_div;
     reg signed [15:0] l_rt_r, r_rt_r;
-    reg signed [15:0] l_p0, r_p0;
+    reg signed [16:0] l_p0, r_p0;
     reg signed [16:0] l_p1, r_p1;
     reg signed [17:0] l_p2, r_p2;
     reg signed [18:0] l_p3, r_p3;
@@ -120,7 +120,8 @@ module cube_sound (
     reg               l_gt_k, l_lt_k, r_gt_k, r_lt_k;
     reg signed [18:0] l_dpos, l_dneg, l_sc_d, r_dpos, r_dneg, r_sc_d;
     reg signed [18:0] sc_delta_l, sc_delta_r, sc_base_l, sc_base_r;
-    reg               sc_cl_l, sc_cl_r;
+    reg signed [18:0] sc_sum_l, sc_sum_r;
+    reg               sc_cl_l, sc_cl_r, sc_cl_l_d, sc_cl_r_d;
     reg [16:0]        l_sc_r, r_sc_r;
     reg               scale_v7a, scale_v8a, scale_v9a;
     reg [2:0]         inst_vu_l_r, inst_vu_r_r;
@@ -139,16 +140,16 @@ module cube_sound (
     wire signed [15:0] l_rt_w = (route_s == 2'd1) ? $signed(right_tmp) : (route_s == 2'd2) ? mono_sum[16:1] : $signed(left_tmp);
     wire signed [15:0] r_rt_w = (route_s == 2'd1) ? $signed(left_tmp)  : (route_s == 2'd2) ? mono_sum[16:1] : $signed(right_tmp);
     wire signed [27:0] mul_rnd = mul_p + 28'sd128;
-    // 2-stage pipelined soft-clip (s1a sub/cmp -> s1b mux -> s2 add/clamp)
-    function [16:0] soft_clip_s2(input cl, input signed [18:0] b, input signed [18:0] d);
-        reg signed [18:0] sc;
+    // Soft-clip clamp stage (pure 1-level clamp after registered 2-input add sc_sum_l/r)
+    function [16:0] soft_clip_clamp(input cl, input signed [18:0] sc);
+        reg signed [18:0] out_v;
         begin
-            sc = b + d;
+            out_v = sc;
             if (cl) begin
-                if (sc > 19'sd32767)      sc = 19'sd32767;
-                else if (sc < -19'sd32768) sc = -19'sd32768;
+                if (sc > 19'sd32767)       out_v = 19'sd32767;
+                else if (sc < -19'sd32768) out_v = -19'sd32768;
             end
-            soft_clip_s2 = {cl, sc[15:0]};
+            soft_clip_clamp = {cl, out_v[15:0]};
         end
     endfunction
     wire [14:0] abs_l = left[15]  ? ~left[14:0]  : left[14:0];
@@ -208,6 +209,12 @@ module cube_sound (
                 else if (!eff_mute && gain < 5'd16) gain <= gain + 5'd1;
             end else
                 ramp_div <= ramp_div + 4'd1;
+        end
+
+        // Keep inst_vu_l_r/inst_vu_r_r outside sound_rst so sound_rst doesn't hit their RESET pins.
+        if (strobe_vu) begin
+            inst_vu_l_r <= inst_vu_l;
+            inst_vu_r_r <= inst_vu_r;
         end
 
         if (sound_rst) begin
@@ -286,108 +293,8 @@ module cube_sound (
             end else if (!(&samp_clks))
                 samp_clks <= samp_clks + {12'd0, inc};
 
-            // Stage 1b: partial shift-add ramp terms from registered l_rt_r/r_rt_r
-            if (scale_v0) begin
-                l_p0     <= gain[0] ? l_rt_r                  : 16'sd0;
-                l_p1     <= gain[1] ? {l_rt_r, 1'b0}          : 17'sd0;
-                l_p2     <= gain[2] ? {l_rt_r, 2'b0}          : 18'sd0;
-                l_p3     <= gain[3] ? {l_rt_r, 3'b0}          : 19'sd0;
-                r_p0     <= gain[0] ? r_rt_r                  : 16'sd0;
-                r_p1     <= gain[1] ? {r_rt_r, 1'b0}          : 17'sd0;
-                r_p2     <= gain[2] ? {r_rt_r, 2'b0}          : 18'sd0;
-                r_p3     <= gain[3] ? {r_rt_r, 3'b0}          : 19'sd0;
-                scale_v1 <= 1'b1;
-            end
-
-            // Stage 2: pure 2-input partial sums (fold +8 rounding into hi term)
-            if (scale_v1) begin
-                l_lo     <= {{5{l_p0[15]}}, l_p0} + {{4{l_p1[16]}}, l_p1};
-                l_hi     <= {{3{l_p2[17]}}, l_p2} + {{2{l_p3[18]}}, l_p3} + 21'sd8;
-                r_lo     <= {{5{r_p0[15]}}, r_p0} + {{4{r_p1[16]}}, r_p1};
-                r_hi     <= {{3{r_p2[17]}}, r_p2} + {{2{r_p3[18]}}, r_p3} + 21'sd8;
-                scale_v2 <= 1'b1;
-            end
-            // Stage 3: combine partial sums
-            if (scale_v2) begin
-                l_acc    <= l_lo + l_hi;
-                r_acc    <= r_lo + r_hi;
-                scale_v3 <= 1'b1;
-            end
-            // Stage 4: ramp rounding + unity ramp bypass; latch gain settings
-            if (scale_v3) begin
-                l_ramp     <= gain[4] ? l_rt_r : l_acc[19:4];
-                r_ramp     <= gain[4] ? r_rt_r : r_acc[19:4];
-                g_mul_r    <= gain_mult(gain_s);
-                g_bypass_r <= (gain_s == 3'd0);
-                scale_v4   <= 1'b1;
-            end
-            // Stage 5: single time-multiplexed DSP multiply — feed L
-            if (scale_v4) begin
-                mul_a    <= l_ramp;
-                mul_b    <= g_mul_r;
-                scale_v5 <= 1'b1;
-            end
-            // Stage 6: DSP product for L; feed R
-            if (scale_v5) begin
-                mul_p    <= mul_a * mul_b;
-                mul_a    <= r_ramp;
-                scale_v6 <= 1'b1;
-            end
-            // Stage 7: capture L rounded; DSP product for R
-            if (scale_v6) begin
-                l_scaled <= mul_rnd[26:8];
-                mul_p    <= mul_a * mul_b;
-                scale_v7 <= 1'b1;
-            end
-            // Stage 7a: soft-clip L stage 1a (sub/cmp); capture R rounded
-            if (scale_v7) begin
-                l_gt_k    <= (l_scaled > 19'sd24576);
-                l_lt_k    <= (l_scaled < -19'sd24576);
-                l_dpos    <= l_scaled - 19'sd24576;
-                l_dneg    <= -19'sd24576 - l_scaled;
-                l_sc_d    <= l_scaled;
-                r_scaled  <= mul_rnd[26:8];
-                scale_v7a <= 1'b1;
-            end
-            // Stage 8: soft-clip L stage 1b (mux); soft-clip R stage 1a (sub/cmp)
-            if (scale_v7a) begin
-                sc_cl_l    <= l_gt_k || l_lt_k;
-                sc_base_l  <= l_gt_k ? 19'sd24576 : l_lt_k ? -19'sd24576 : l_sc_d;
-                sc_delta_l <= l_gt_k ? (l_dpos >>> 2) : l_lt_k ? -(l_dneg >>> 2) : 19'sd0;
-                r_gt_k     <= (r_scaled > 19'sd24576);
-                r_lt_k     <= (r_scaled < -19'sd24576);
-                r_dpos     <= r_scaled - 19'sd24576;
-                r_dneg     <= -19'sd24576 - r_scaled;
-                r_sc_d     <= r_scaled;
-                scale_v8   <= 1'b1;
-            end
-            // Stage 8a: soft-clip L stage 2 (add & clamp); soft-clip R stage 1b (mux)
-            if (scale_v8) begin
-                l_sc_r     <= soft_clip_s2(sc_cl_l, sc_base_l, sc_delta_l);
-                sc_cl_r    <= r_gt_k || r_lt_k;
-                sc_base_r  <= r_gt_k ? 19'sd24576 : r_lt_k ? -19'sd24576 : r_sc_d;
-                sc_delta_r <= r_gt_k ? (r_dpos >>> 2) : r_lt_k ? -(r_dneg >>> 2) : 19'sd0;
-                scale_v8a  <= 1'b1;
-            end
-            // Stage 9: soft-clip R stage 2 (add & clamp)
-            if (scale_v8a) begin
-                r_sc_r   <= soft_clip_s2(sc_cl_r, sc_base_r, sc_delta_r);
-                scale_v9 <= 1'b1;
-            end
-            // Stage 10: output final stereo pair (bit-exact bypass at 0 dB)
-            if (scale_v9) begin
-                left       <= g_bypass_r ? l_ramp : l_sc_r[15:0];
-                right      <= g_bypass_r ? r_ramp : r_sc_r[15:0];
-                clip_hit_r <= !g_bypass_r && (l_sc_r[16] || r_sc_r[16]);
-                strobe     <= 1'b1;
-                strobe_vu  <= 1'b1;
-                pair_pulse <= 1'b1;
-            end
-
             // Leaky peak VU meter (2-stage pipeline: abs_to_vu -> compare/decay/toggle)
             if (strobe_vu) begin
-                inst_vu_l_r <= inst_vu_l;
-                inst_vu_r_r <= inst_vu_r;
                 strobe_vu2  <= 1'b1;
             end
             if (strobe_vu2) begin
@@ -426,6 +333,113 @@ module cube_sound (
                     clocks_c  <= 1'b0;
                 end
             end
+        end
+
+        // Audio gain & soft-clip pipeline kept outside sound_rst (valid flags are cleared every cycle/rst!)
+        // Stage 1b: partial shift-add ramp terms from registered l_rt_r/r_rt_r (+8 folded into p0)
+        if (scale_v0) begin
+            l_p0     <= (gain[0] ? $signed({l_rt_r[15], l_rt_r}) : 17'sd0) + 17'sd8;
+            l_p1     <= gain[1] ? {l_rt_r, 1'b0}          : 17'sd0;
+            l_p2     <= gain[2] ? {l_rt_r, 2'b0}          : 18'sd0;
+            l_p3     <= gain[3] ? {l_rt_r, 3'b0}          : 19'sd0;
+            r_p0     <= (gain[0] ? $signed({r_rt_r[15], r_rt_r}) : 17'sd0) + 17'sd8;
+            r_p1     <= gain[1] ? {r_rt_r, 1'b0}          : 17'sd0;
+            r_p2     <= gain[2] ? {r_rt_r, 2'b0}          : 18'sd0;
+            r_p3     <= gain[3] ? {r_rt_r, 3'b0}          : 19'sd0;
+            scale_v1 <= 1'b1;
+        end
+        // Stage 2: pure 2-input partial sums (+8 already in l_p0/r_p0)
+        if (scale_v1) begin
+            l_lo     <= {{4{l_p0[16]}}, l_p0} + {{4{l_p1[16]}}, l_p1};
+            l_hi     <= {{3{l_p2[17]}}, l_p2} + {{2{l_p3[18]}}, l_p3};
+            r_lo     <= {{4{r_p0[16]}}, r_p0} + {{4{r_p1[16]}}, r_p1};
+            r_hi     <= {{3{r_p2[17]}}, r_p2} + {{2{r_p3[18]}}, r_p3};
+            scale_v2 <= 1'b1;
+        end
+        // Stage 3: combine partial sums
+        if (scale_v2) begin
+            l_acc    <= l_lo + l_hi;
+            r_acc    <= r_lo + r_hi;
+            scale_v3 <= 1'b1;
+        end
+        // Stage 4: ramp rounding + unity ramp bypass; latch gain settings
+        if (scale_v3) begin
+            l_ramp     <= gain[4] ? l_rt_r : l_acc[19:4];
+            r_ramp     <= gain[4] ? r_rt_r : r_acc[19:4];
+            g_mul_r    <= gain_mult(gain_s);
+            g_bypass_r <= (gain_s == 3'd0);
+            scale_v4   <= 1'b1;
+        end
+        // Stage 5: single time-multiplexed DSP multiply — feed L
+        if (scale_v4) begin
+            mul_a    <= l_ramp;
+            mul_b    <= g_mul_r;
+            scale_v5 <= 1'b1;
+        end
+        // Stage 6: DSP product for L; feed R
+        if (scale_v5) begin
+            mul_p    <= mul_a * mul_b;
+            mul_a    <= r_ramp;
+            scale_v6 <= 1'b1;
+        end
+        // Stage 7: capture L rounded; DSP product for R
+        if (scale_v6) begin
+            l_scaled <= mul_rnd[26:8];
+            mul_p    <= mul_a * mul_b;
+            scale_v7 <= 1'b1;
+        end
+        // Stage 7a: soft-clip L stage 1a (sub/cmp); capture R rounded
+        // Bit-exact: for x < -24576, floor((x + 24576 + 3)/4) == -floor((-24576 - x)/4) (no 19-bit neg!)
+        if (scale_v7) begin
+            l_gt_k    <= (l_scaled > 19'sd24576);
+            l_lt_k    <= (l_scaled < -19'sd24576);
+            l_dpos    <= l_scaled - 19'sd24576;
+            l_dneg    <= l_scaled + 19'sd24579;
+            l_sc_d    <= l_scaled;
+            r_scaled  <= mul_rnd[26:8];
+            scale_v7a <= 1'b1;
+        end
+        // Stage 8: soft-clip L stage 1b (mux); soft-clip R stage 1a (sub/cmp)
+        if (scale_v7a) begin
+            sc_cl_l    <= l_gt_k || l_lt_k;
+            sc_base_l  <= l_gt_k ? 19'sd24576 : l_lt_k ? -19'sd24576 : l_sc_d;
+            sc_delta_l <= l_gt_k ? (l_dpos >>> 2) : l_lt_k ? (l_dneg >>> 2) : 19'sd0;
+            r_gt_k     <= (r_scaled > 19'sd24576);
+            r_lt_k     <= (r_scaled < -19'sd24576);
+            r_dpos     <= r_scaled - 19'sd24576;
+            r_dneg     <= r_scaled + 19'sd24579;
+            r_sc_d     <= r_scaled;
+            scale_v8   <= 1'b1;
+        end
+        // Stage 8a: soft-clip L pure add; soft-clip R stage 1b (mux)
+        if (scale_v8) begin
+            sc_sum_l   <= sc_base_l + sc_delta_l;
+            sc_cl_l_d  <= sc_cl_l;
+            sc_cl_r    <= r_gt_k || r_lt_k;
+            sc_base_r  <= r_gt_k ? 19'sd24576 : r_lt_k ? -19'sd24576 : r_sc_d;
+            sc_delta_r <= r_gt_k ? (r_dpos >>> 2) : r_lt_k ? (r_dneg >>> 2) : 19'sd0;
+            scale_v8a  <= 1'b1;
+        end
+        // Stage 9a: soft-clip L pure clamp; soft-clip R pure add
+        if (scale_v8a) begin
+            l_sc_r    <= soft_clip_clamp(sc_cl_l_d, sc_sum_l);
+            sc_sum_r  <= sc_base_r + sc_delta_r;
+            sc_cl_r_d <= sc_cl_r;
+            scale_v9a <= 1'b1;
+        end
+        // Stage 9b: soft-clip R pure clamp
+        if (scale_v9a) begin
+            r_sc_r   <= soft_clip_clamp(sc_cl_r_d, sc_sum_r);
+            scale_v9 <= 1'b1;
+        end
+        // Stage 10: output final stereo pair (bit-exact bypass at 0 dB)
+        if (scale_v9 && !sound_rst) begin
+            left       <= g_bypass_r ? l_ramp : l_sc_r[15:0];
+            right      <= g_bypass_r ? r_ramp : r_sc_r[15:0];
+            clip_hit_r <= !g_bypass_r && (l_sc_r[16] || r_sc_r[16]);
+            strobe     <= 1'b1;
+            strobe_vu  <= 1'b1;
+            pair_pulse <= 1'b1;
         end
     end
 endmodule

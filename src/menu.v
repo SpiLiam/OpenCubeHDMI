@@ -199,6 +199,7 @@ module menu #(
                 3'd4: begin edge_r <= 2'd1; scan_r <= 2'd1; mask_r <= 3'd2; deint_r <= 1'b1; tv_r <= 1'b0; bt709_r <= 1'b0; color_r <= 3'd3; zoom_r <= 3'd0; end // CRT TV
                 3'd5: begin edge_r <= 2'd0; scan_r <= 2'd3; mask_r <= 3'd4; deint_r <= 1'b1; tv_r <= 1'b0; bt709_r <= 1'b0; color_r <= 3'd1; zoom_r <= 3'd0; end // CRT BVM
                 3'd6: begin edge_r <= 2'd0; scan_r <= 2'd0; mask_r <= 3'd5; deint_r <= 1'b1; tv_r <= 1'b0; bt709_r <= 1'b0; color_r <= 3'd4; zoom_r <= 3'd4; end // GBP LCD
+                3'd7: begin edge_r <= 2'd3; scan_r <= 2'd0; mask_r <= 3'd0; deint_r <= 1'b1; tv_r <= 1'b0; bt709_r <= 1'b0; color_r <= 3'd0; zoom_r <= 3'd0; end // HD RAISR
                 default: ;
             endcase
             flash_saved_r <= 1'b0;
@@ -359,7 +360,7 @@ module menu #(
                     "b": begin bt709_r <= uart_cmd_val[0]; preset_r <= 3'd0; end
                     "c": if (uart_cmd_val <= 4'd7) begin color_r  <= uart_cmd_val[2:0]; preset_r <= 3'd0; end
                     "z": if (uart_cmd_val <= 4'd4) begin zoom_r   <= uart_cmd_val[2:0]; preset_r <= 3'd0; end
-                    "q": if (uart_cmd_val >= 4'd1 && uart_cmd_val <= 4'd6) apply_preset(uart_cmd_val[2:0]);
+                    "q": if (uart_cmd_val >= 4'd1 && uart_cmd_val <= 4'd7) apply_preset(uart_cmd_val[2:0]);
                     "h": if (uart_cmd_val <= 4'd2) hdmi_r   <= uart_cmd_val[1:0];
                     "p": if (uart_cmd_val <= 4'd4) pat_r    <= uart_cmd_val[2:0];
                     "a": if (uart_cmd_val <= 4'd3) aroute_r <= uart_cmd_val[1:0];
@@ -443,9 +444,9 @@ module menu #(
                         end
                     end
                 endcase else case (line_r)
-                    4'd0: begin // PRESET (1..6 one-click styles; manual tweak resets to 0 CUSTOM)
-                        if (press[RIGHT] || press[YES] || change) apply_preset((preset_r == 3'd6 || preset_r == 3'd0) ? 3'd1 : preset_r + 3'd1);
-                        else if (press[LEFT])                     apply_preset((preset_r <= 3'd1) ? 3'd6 : preset_r - 3'd1);
+                    4'd0: begin // PRESET (1..7 one-click styles; manual tweak resets to 0 CUSTOM)
+                        if (press[RIGHT] || press[YES] || change) apply_preset((preset_r == 3'd7 || preset_r == 3'd0) ? 3'd1 : preset_r + 3'd1);
+                        else if (press[LEFT])                     apply_preset((preset_r <= 3'd1) ? 3'd7 : preset_r - 3'd1);
                     end
                     4'd1: begin // COLOR (0..7)
                         if (press[RIGHT] || press[YES] || change) begin color_r <= color_r + 3'd1; preset_r <= 3'd0; flash_saved_r <= 1'b0; end

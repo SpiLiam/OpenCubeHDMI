@@ -232,12 +232,12 @@ module cube #(
     wire [9:0]  pf_col;
     wire [15:0] pf_point;
     pre_filter u_pre (
-        clk54, menu_reset, (edge54 >= 2'd2), fast, pal,
+        clk54, menu_reset, (edge54 >= 2'd2), (edge54 == 2'd2), fast, pal,
         write, write_row, write_column, write_point, started,
         pf_write, pf_row, pf_col, pf_point, pf_started
     );
 
-    localparam PIC_DELAY = 67;
+    localparam PIC_DELAY = 70;
     wire [11:0] x, x_ext;
     wire [10:0] y, y_ext;
     wire        even, odd;

@@ -115,6 +115,9 @@ module enlarge #(
     reg [9:0]  last_row;
     reg [4:0]  weight;                  // of the lower row, in 16ths
     reg [5:0]  even_row, odd_row;
+    reg [5:0]  even_out_row, odd_out_row;
+    reg        upper_is_0, upper_is_m1, upper_is_last_m1;
+    reg [1:0]  fcy_raw, fcy_out;
     reg        turn;
     reg        turn_row /* synthesis syn_preserve = 1 */;
     reg        turn_ce  /* synthesis syn_preserve = 1 */;
@@ -149,7 +152,7 @@ module enlarge #(
     reg        shown_e  /* synthesis syn_preserve = 1 */;
     reg        active_row_e, v_in_win;
     reg [10:0] v_win_top, v_win_bot, v_win_top_m1;
-    reg [9:0]  row_start, col_start, col_end;
+    reg [9:0]  row_start, col_start, col_end, col_span_r;
     wire       field = held[1];
     reg [7:0]  place_in;
     reg [15:0] by_dist_hi, by_dist_lo;
@@ -198,7 +201,7 @@ module enlarge #(
             v_win_top <= 11'd0; v_win_bot <= v_act_e; row_start <= 10'd0;
         end
         v_win_top_m1  <= (v_win_top == 11'd0) ? v_tot_m1 : (v_win_top - 11'd1);
-        v_in_win      <= (y >= v_win_top) && (y < v_win_bot);
+        v_in_win      <= (y_turn >= v_win_top) && (y_turn < v_win_bot);
         active_row_e  <= ((y_turn >= v_win_top) && (y_turn < v_win_bot)) || (y_turn == v_win_top_m1);
         step_half_m90 <= $signed({3'd0, step[7:1]}) - 10'sd90;
         if (settle) held <= now;
@@ -262,6 +265,9 @@ module enlarge #(
         share_smooth <= by_distance + 21'sd512;
         above_all    <= upper == 10'd1023;
         below_all    <= upper == last_row;
+        upper_is_0       <= upper == 10'd0;
+        upper_is_m1      <= upper == 10'd1023;
+        upper_is_last_m1 <= upper == (last_row - 10'd1);
         weight       <= above_all ? 5'd16 : below_all ? 5'd0 : !sharp ? share_smooth[14:10]
                       : share_sharp[20] ? 5'd0 : |share_sharp[19:14] ? 5'd16 : share_sharp[14:10];
         ela_hi       <= field && deint_e && (weight > 5'd8);
@@ -270,6 +276,20 @@ module enlarge #(
         swap         <= upper_m40[0];
         even_row     <= upper_m40[0] ? ((upper_m40 == 6'd39) ? 6'd0 : (upper_m40 + 6'd1)) : upper_m40;
         odd_row      <= upper_m40[0] ? upper_m40 : ((upper_m40 == 6'd39) ? 6'd0 : (upper_m40 + 6'd1));
+        // Outer rows for 4-row RAISR read (upper-1 and upper+2 share parity with upper+1 and upper).
+        begin : outer_rows
+            reg [5:0] rm1, rp2;
+            rm1 = (upper_m40 == 6'd0)  ? 6'd39 : (upper_m40 - 6'd1);
+            rp2 = (upper_m40 >= 6'd38) ? (upper_m40 - 6'd38) : (upper_m40 + 6'd2);
+            even_out_row <= upper_m40[0] ? rm1 : rp2;
+            odd_out_row  <= (upper == 10'd1023) ? 6'd1 : (upper_m40[0] ? rp2 : rm1);
+        end
+        fcy_raw <= (above_all || below_all) ? 2'd0
+                 : (place_in < 8'd30)  ? 2'd0
+                 : (place_in < 8'd90)  ? 2'd1
+                 : (place_in < 8'd150) ? 2'd2
+                 : 2'd3;
+        fcy_out <= fcy_raw;
 
         // Raised-cosine scanline gain per line (0..256; bloom adds back bright luma).
         sc_dist     <= place_in >= 8'd90 ? (place_in - 8'd90) : (8'd90 - place_in);
@@ -329,13 +349,13 @@ module enlarge #(
         h_mode_r <= h_mode;
         // Horizontal crop & exact integer repeat divisor
         if (zoom_e == 3'd2) begin // CROP640
-            col_start <= 10'd40; col_end <= 10'd679;
+            col_start <= 10'd40; col_end <= 10'd679; col_span_r <= 10'd639;
             if (h_mode_r == 2'd3)      begin part_step <= 4'd6;  first_part <= 4'd11; at_left_h <= 8'd0;  at_right_h <= 8'd120; zoom_div <= 2'd2; end // 3x=1920
             else if (h_mode_r == 2'd2) begin part_step <= 4'd8;  first_part <= 4'd12; at_left_h <= 8'd20; at_right_h <= 8'd100; zoom_div <= 2'd1; end // 2x=1280
             else if (h_mode_r == 2'd1) begin part_step <= 4'd9;  first_part <= 4'd12; at_left_h <= 8'd0;  at_right_h <= 8'd80;  zoom_div <= 2'd1; end // 2x=1280
             else                       begin part_step <= 4'd12; first_part <= 4'd14; at_left_h <= 8'd10; at_right_h <= 8'd70;  zoom_div <= 2'd0; end
         end else if (zoom_e == 3'd3) begin // CROP704
-            col_start <= 10'd8; col_end <= 10'd711; zoom_div <= 2'd0;
+            col_start <= 10'd8; col_end <= 10'd711; col_span_r <= 10'd703; zoom_div <= 2'd0;
             case (h_mode_r)
                 2'd0:    begin part_step <= 4'd12; first_part <= 4'd14; at_left_h <= 8'd10; at_right_h <= 8'd70;  end
                 2'd1:    begin part_step <= 4'd9;  first_part <= 4'd12; at_left_h <= 8'd0;  at_right_h <= 8'd80;  end
@@ -343,12 +363,12 @@ module enlarge #(
                 default: begin part_step <= 4'd8;  first_part <= 4'd12; at_left_h <= 8'd15; at_right_h <= 8'd105; end
             endcase
         end else if (zoom_e == 3'd4) begin // GBP 240x160 (480x160/320 double-sampled)
-            col_start <= 10'd120; col_end <= 10'd599;
+            col_start <= 10'd120; col_end <= 10'd599; col_span_r <= 10'd479;
             if (res_e == 2'd0)      begin part_step <= 4'd8; first_part <= 4'd12; at_left_h <= 8'd10; at_right_h <= 8'd70;  zoom_div <= 2'd1; end // 4x GBA
             else if (res_e == 2'd2) begin part_step <= 4'd4; first_part <= 4'd12; at_left_h <= 8'd0;  at_right_h <= 8'd120; zoom_div <= 2'd3; end // 8x GBA
             else                    begin part_step <= 4'd6; first_part <= 4'd12; at_left_h <= 8'd15; at_right_h <= 8'd105; zoom_div <= 2'd2; end // 6x GBA
         end else begin // FIT / INT
-            col_start <= 10'd0; col_end <= 10'd719; zoom_div <= 2'd0;
+            col_start <= 10'd0; col_end <= 10'd719; col_span_r <= 10'd719; zoom_div <= 2'd0;
             case (h_mode_r)
                 2'd0:    begin part_step <= 4'd12; first_part <= 4'd14; at_left_h <= 8'd10; at_right_h <= 8'd70;  end
                 2'd1:    begin part_step <= 4'd9;  first_part <= 4'd12; at_left_h <= 8'd0;  at_right_h <= 8'd80;  end
@@ -432,6 +452,11 @@ module enlarge #(
             endcase
             default: share <= part >= 4'd11 ? 5'd16 : 5'd0;
         endcase
+        fcx_s0 <= (zoom_div != 2'd0) ? 2'd0
+                : (part <= 4'd2)     ? 2'd0
+                : (part <= 4'd7)     ? 2'd1
+                : (part <= 4'd13)    ? 2'd2
+                : 2'd3;
     end
 
     // ------------------------------------------------------------ read two rows, 5-dir ELA, mix them
@@ -439,16 +464,25 @@ module enlarge #(
     reg [9:0]  column_o /* synthesis syn_preserve = 1 */;
     reg        col_e_719, col_o_719;
     reg [13:0] rd_addr_e, rd_addr_o;
-    wire [13:0] even_base = row_base(even_row[5:1]);
-    wire [13:0] odd_base  = row_base(odd_row[5:1]);
-    wire        rd_en_e   = advance_e && shown_e;
-    wire        rd_en_o   = advance_o && shown_e;
+    reg [13:0] rd_addr_eo, rd_addr_oo, rd_addr_eo_lat, rd_addr_oo_lat;
+    reg        adv_out_e, adv_out_o;
+    wire [13:0] even_base     = row_base(even_row[5:1]);
+    wire [13:0] odd_base      = row_base(odd_row[5:1]);
+    wire [13:0] even_out_base = row_base(even_out_row[5:1]);
+    wire [13:0] odd_out_base  = row_base(odd_out_row[5:1]);
+    wire        rd_en_e       = advance_e && shown_e;
+    wire        rd_en_o       = advance_o && shown_e;
+    wire        rd_en_e_mux   = rd_en_e || adv_out_e;
+    wire        rd_en_o_mux   = rd_en_o || adv_out_o;
+    wire [13:0] rd_addr_e_mux = rd_en_e ? rd_addr_e : rd_addr_eo_lat;
+    wire [13:0] rd_addr_o_mux = rd_en_o ? rd_addr_o : rd_addr_oo_lat;
     wire [15:0] rd_data_e, rd_data_o;
-    line_buf even_buf (clk54, wr_en_e, wr_row_r, wr_col_r, wr_data_r, clk, rd_en_e, rd_addr_e[13:10], rd_addr_e[9:0], rd_data_e);
-    line_buf odd_buf  (clk54, wr_en_o, wr_row_r, wr_col_r, wr_data_r, clk, rd_en_o, rd_addr_o[13:10], rd_addr_o[9:0], rd_data_o);
+    line_buf even_buf (clk54, wr_en_e, wr_row_r, wr_col_r, wr_data_r, clk, rd_en_e_mux, rd_addr_e_mux[13:10], rd_addr_e_mux[9:0], rd_data_e);
+    line_buf odd_buf  (clk54, wr_en_o, wr_row_r, wr_col_r, wr_data_r, clk, rd_en_o_mux, rd_addr_o_mux[13:10], rd_addr_o_mux[9:0], rd_data_o);
     wire [15:0] even2 = rd_data_e;
     wire [15:0] odd2  = rd_data_o;
-    reg [15:0] a3, b3;
+    reg  [15:0] a3, b3;
+    reg  [7:0]  a3_d1, b3_d1, a3_out, b3_out;
 
     // 5-pixel horizontal shift window for windowed 5-direction virtual-midline ELA
     reg [7:0] u_w0, u_w1, u_w2, u_w3, u_w4;
@@ -558,28 +592,42 @@ module enlarge #(
     always @(posedge clk) begin
         col_e_719 <= column_e == col_end;
         col_o_719 <= column_o == col_end;
+        adv_out_e      <= rd_en_e && ultra_e && !ela_on_r;
+        adv_out_o      <= rd_en_o && ultra_e && !ela_on_r;
+        rd_addr_eo_lat <= rd_addr_eo;
+        rd_addr_oo_lat <= rd_addr_oo;
         if (turn_ce) begin
             column_e  <= col_start;
             col_e_719 <= 1'b0;
         end else if (advance_e && shown_e) begin
-            column_e  <= col_e_719 ? (col_end - 10'd1) : column_e + 10'd1;
-            rd_addr_e <= col_e_719 ? (rd_addr_e - 14'd1) : (rd_addr_e + 14'd1);
+            column_e   <= col_e_719 ? (col_end - 10'd1) : column_e + 10'd1;
+            rd_addr_e  <= col_e_719 ? (rd_addr_e - 14'd1) : (rd_addr_e + 14'd1);
+            rd_addr_eo <= col_e_719 ? (rd_addr_eo - 14'd1) : (rd_addr_eo + 14'd1);
         end
         if (wr_fill) begin
-            rd_addr_e <= even_base + {4'd0, col_start};
-            ela_first <= 1'b1;
+            rd_addr_e  <= even_base + {4'd0, col_start};
+            rd_addr_eo <= even_out_base + {4'd0, col_start};
+            ela_first  <= 1'b1;
         end
         if (turn_co) begin
             column_o  <= col_start;
             col_o_719 <= 1'b0;
         end else if (advance_o && shown_e) begin
-            column_o  <= col_o_719 ? (col_end - 10'd1) : column_o + 10'd1;
-            rd_addr_o <= col_o_719 ? (rd_addr_o - 14'd1) : (rd_addr_o + 14'd1);
+            column_o   <= col_o_719 ? (col_end - 10'd1) : column_o + 10'd1;
+            rd_addr_o  <= col_o_719 ? (rd_addr_o - 14'd1) : (rd_addr_o + 14'd1);
+            rd_addr_oo <= col_o_719 ? (rd_addr_oo - 14'd1) : (rd_addr_oo + 14'd1);
         end
-        if (wr_fill) rd_addr_o <= odd_base + {4'd0, col_start};
+        if (wr_fill) begin
+            rd_addr_o  <= odd_base + {4'd0, col_start};
+            rd_addr_oo <= odd_out_base + {4'd0, col_start};
+        end
 
-        a3 <= swap ? odd2 : even2;
-        b3 <= swap ? even2 : odd2;
+        a3     <= swap ? odd2 : even2;
+        b3     <= swap ? even2 : odd2;
+        a3_d1  <= a3[15:8];
+        b3_d1  <= b3[15:8];
+        a3_out <= swap ? odd2[15:8] : even2[15:8]; // row_p2 (or row 1 when above_all)
+        b3_out <= swap ? even2[15:8] : odd2[15:8]; // row_m1
 
         if (adv_ela) begin
             if (ela_first) begin
@@ -837,18 +885,28 @@ module enlarge #(
         end
     end
 
-    // ------------------------------------------------------------ mix two columns
+    // ------------------------------------------------------------ mix two columns + Wave II RAISR 3x luma
     reg [4:0]  shares [0:19];
     reg [4:0]  share_out /* synthesis syn_preserve = 1 */;
+    reg [1:0]  fcx_s0;
+    reg [1:0]  fcx_pipe [0:19] /* synthesis syn_srlstyle = "registers" */;
+    reg [1:0]  fcx_out /* synthesis syn_preserve = 1 */;
     reg [23:0] full_a1 /* synthesis syn_srlstyle = "registers" */;
     reg [23:0] full_a2 /* synthesis syn_srlstyle = "registers" */;
     reg [23:0] full_a3 /* synthesis syn_srlstyle = "registers" */;
     reg [23:0] full_a4 /* synthesis syn_srlstyle = "registers" */;
     integer    i;
-    always @* shares[0] = share;
+    always @* begin
+        shares[0]   = share;
+        fcx_pipe[0] = fcx_s0;
+    end
     always @(posedge clk) begin
-        for (i = 0; i < 19; i = i + 1) shares[i + 1] <= shares[i];
+        for (i = 0; i < 19; i = i + 1) begin
+            shares[i + 1]   <= shares[i];
+            fcx_pipe[i + 1] <= fcx_pipe[i];
+        end
         share_out <= shares[19];
+        fcx_out   <= fcx_pipe[19];
     end
     always @(posedge clk) begin full_a1 <= full_a; full_a2 <= full_a1; full_a3 <= full_a2; full_a4 <= full_a3; end
     wire [23:0] mixed;
@@ -870,8 +928,51 @@ module enlarge #(
         assign mixed[8*g +: 8] = m4;
     end endgenerate
 
+    // Wave II B1 RAISR 3x luma (3x pROM weight table + 6x 16-bit SDPB ring delays, 6.0 DSP MULT12X12)
+    reg        raisr_en_r /* synthesis syn_preserve = 1 */;
+    always @(posedge clk) raisr_en_r <= ultra_e && !ela_on_r;
+    wire [7:0] r_ym1_w = upper_is_m1 ? b3_d1 : upper_is_0 ? a3_d1 : b3_out;
+    wire [7:0] r_y0_w  = upper_is_m1 ? b3_d1 : a3_d1;
+    wire [7:0] r_y1_w  = (upper_is_m1 || below_all) ? (upper_is_m1 ? b3_d1 : a3_d1) : b3_d1;
+    wire [7:0] r_y2_w  = below_all ? a3_d1 : upper_is_last_m1 ? b3_d1 : a3_out;
+    wire [7:0] raisr_y;
+    raisr_3x u_raisr (
+        clk, raisr_en_r, wr_fill, advances[5], advances[13], advances[18], col_span_r,
+        r_ym1_w, r_y0_w, r_y1_w, r_y2_w, fcy_out, fcx_out, raisr_y
+    );
+
+    reg [23:0] mix_s0  /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] mix_s1  /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] mix_s2  /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] mix_s3  /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] mix_s4  /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] mix_s5  /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] mix_s6  /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] mix_s7  /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] mix_s8  /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] mix_s9  /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] mix_s10 /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] mix_s11 /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] mix_s12 /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] mix_s13 /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] mix_s14 /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] mix_s15 /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] mix_s16 /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] mix_s17 /* synthesis syn_srlstyle = "registers" */;
+    always @(posedge clk) begin
+        mix_s0  <= mixed;
+        mix_s1  <= mix_s0;  mix_s2  <= mix_s1;  mix_s3  <= mix_s2;
+        mix_s4  <= mix_s3;  mix_s5  <= mix_s4;  mix_s6  <= mix_s5;
+        mix_s7  <= mix_s6;  mix_s8  <= mix_s7;  mix_s9  <= mix_s8;
+        mix_s10 <= mix_s9;  mix_s11 <= mix_s10; mix_s12 <= mix_s11;
+        mix_s13 <= mix_s12; mix_s14 <= mix_s13; mix_s15 <= mix_s14;
+        mix_s16 <= mix_s15; mix_s17 <= mix_s16;
+    end
+    wire [23:0] mixed_fin = raisr_en_r ? {raisr_y, mix_s17[15:0]} : mix_s17;
+
     // ------------------------------------------------------------ 9-bit BT.601 / BT.709 matrix (Full / TV Limited)
-    reg signed [8:0]  y8, cb8, cr8;
+    reg signed [8:0]  y8 /* synthesis syn_preserve = 1 */;
+    reg signed [8:0]  cb8, cr8;
     reg signed [20:0] yy9, rr9, gr9, gb9, bb9, yy10, rr10, g10, bb10, r11, g11, b11;
     function [7:0] clip_rgb(input signed [20:0] v, input lim);
         reg signed [11:0] q;
@@ -884,11 +985,6 @@ module enlarge #(
         end
     endfunction
     reg [7:0] r12, g12, b12;
-    wire [7:0] fx_r, fx_g, fx_b;
-    fxaa_lite #(.DELAY(14)) u_fxaa (
-        clk, ultra_e, even, x, y, r12, g12, b12, fx_r, fx_g, fx_b
-    );
-    reg [7:0] fx_r1, fx_g1, fx_b1;
     reg [7:0] luma12 /* synthesis syn_preserve = 1 */;
     reg [7:0] luma13, luma14;
     reg [7:0] r13 /* synthesis syn_srlstyle = "registers" */;
@@ -1081,11 +1177,16 @@ module enlarge #(
         endcase
     end
 
-    // Full 0..255 clip before fxaa_lite/scanlines/3D LUT; TV-Limited [16..235] clamp runs post-LUT!
+    // Full 0..255 clip before scanlines/3D LUT; TV-Limited [16..235] clamp runs post-LUT!
     wire [7:0] r12_w = clip_rgb(r11, 1'b0);
     wire [7:0] g12_w = clip_rgb(g11, 1'b0);
     wire [7:0] b12_w = clip_rgb(b11, 1'b0);
-    wire [9:0] fx_luma_w = {2'd0, fx_r} + {1'd0, fx_g, 1'b0} + {2'd0, fx_b};
+    wire [9:0] lm_a = {2'd0, r12_w};
+    wire [9:0] lm_b = {1'd0, g12_w, 1'b0};
+    wire [9:0] lm_c = {2'd0, b12_w};
+    wire [9:0] lm_s = lm_a ^ lm_b ^ lm_c;
+    wire [9:0] lm_k = ((lm_a & lm_b) | (lm_b & lm_c) | (lm_a & lm_c)) << 1;
+    wire [9:0] luma12_w = lm_s + lm_k;
     wire [12:0] r_sc12_w = (r_sc_q + 17'd8) >> 4;
     wire [12:0] g_sc12_w = (g_sc_q + 17'd8) >> 4;
     wire [12:0] b_sc12_w = (b_sc_q + 17'd8) >> 4;
@@ -1100,9 +1201,9 @@ module enlarge #(
         v_act_m1       <= v_act_e - 11'd1;
         v_act_m49      <= v_act_e - 11'd49;
         pat_pluge_y_ok <= (y >= 11'd120) && (y < v_pluge_end);
-        y8   <= {1'b0, mixed[23:16]} - 9'd16;
-        cb8  <= {1'b0, mixed[15:8]} - 9'd128;
-        cr8  <= {1'b0, mixed[7:0]} - 9'd128;
+        y8   <= {1'b0, mixed_fin[23:16]} - 9'd16;
+        cb8  <= {1'b0, mixed_fin[15:8]} - 9'd128;
+        cr8  <= {1'b0, mixed_fin[7:0]} - 9'd128;
         // 9-bit BT.601 / BT.709 matrix on DSPs (PREG+OREG -> >200 MHz on Rev A & Rev B!)
         c_yy <= tv_e ? 11'sd512 : 11'sd596;
         c_bb <= bt709_e ? (tv_e ? 12'sd928 : 12'sd1083) : (tv_e ? 12'sd886 : 12'sd1033);
@@ -1124,14 +1225,10 @@ module enlarge #(
         r12    <= r12_w;
         g12    <= g12_w;
         b12    <= b12_w;
-        // Post-FXAA clean register stage feeding bloom DSP (eliminates Rev B unregistered DSP penalty!)
-        fx_r1  <= fx_r;
-        fx_g1  <= fx_g;
-        fx_b1  <= fx_b;
-        luma12 <= fx_luma_w[9:2];
+        luma12 <= luma12_w[9:2];
 
         // Scanline & CRT phosphor mask pipeline (exact alignment with r_sc_q -> pre_r)
-        r13  <= fx_r1; g13  <= fx_g1; b13  <= fx_b1;
+        r13  <= r12; g13  <= g12; b13  <= b12;
         r14  <= r13;   g14  <= g13;   b14  <= b13;
         r14b <= r14;   g14b <= g14;   b14b <= b14;
         r15  <= r14b;  g15  <= g14b;  b15  <= b14b;
@@ -1213,9 +1310,9 @@ module enlarge #(
         framed_r  <= framed[PICTURE_DELAY-5];
         framed_g  <= framed[PICTURE_DELAY-5];
         framed_b  <= framed[PICTURE_DELAY-5];
-        vwin_r    <= vwin_pipe[PICTURE_DELAY-5];
-        vwin_g    <= vwin_pipe[PICTURE_DELAY-5];
-        vwin_b    <= vwin_pipe[PICTURE_DELAY-5];
+        vwin_r    <= vwin_pipe[PICTURE_DELAY-6];
+        vwin_g    <= vwin_pipe[PICTURE_DELAY-6];
+        vwin_b    <= vwin_pipe[PICTURE_DELAY-6];
         rgb <= pat_on_r ? pat_rgb_r
              : !shown_e ? 24'h101030
              : {(framed_r && vwin_r) ? tv_r : (tv_d2_r ? 8'd16 : 8'd0),

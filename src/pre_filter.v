@@ -11,6 +11,7 @@ module pre_filter (
     input  wire        clk54,
     input  wire        reset,
     input  wire        enable,          // 1 for CRISP (2) and ULTRA (3)
+    input  wire        cas_en,          // 1 for CRISP (2); 0 for ULTRA/RAISR (3) to avoid 1x pre-ringing
     input  wire        fast,            // 1 for 480p/576p, 0 for 240p/480i/576i/288p
     input  wire        pal,             // 1 for 576/288 rows, 0 for 480/240 rows
     input  wire        in_write,
@@ -149,7 +150,7 @@ module pre_filter (
     reg signed [12:0] p2_yacc, p2_cacc, p2_hp8;
     reg [7:0]  p2_yc, p2_cc, p2_mn, p2_mx, p2_span;
     // f: final de-dither & clamped CAS values
-    reg [7:0]  fy_dd, fc_dd, fy_cas, f_span;
+    reg [7:0]  fy_dd, fc_dd, fy_cas, f_yc, f_span;
     reg        pf_wr, pf_st;
     reg [5:0]  pf_row;
     reg [9:0]  pf_col;
@@ -388,15 +389,16 @@ module pre_filter (
                 fy_dd  <= y_dd_c;
                 fc_dd  <= c_dd_c;
                 fy_cas <= y_sh_c;
+                f_yc   <= p2_yc;
                 f_span <= p2_span;
             end
 
-            // Stage 4: emit filtered pixel (flat -> de-dither, edge -> halo-free 2D CAS)
+            // Stage 4: emit filtered pixel (flat -> de-dither, edge -> 2D CAS if cas_en else clean Y)
             if (f_v) begin
                 pf_wr  <= 1'b1;
                 pf_row <= f_row;
                 pf_col <= f_col;
-                pf_pt  <= {(f_span <= t_dd) ? fy_dd : fy_cas, fc_dd};
+                pf_pt  <= {(f_span <= t_dd) ? fy_dd : (cas_en ? fy_cas : f_yc), fc_dd};
                 // Trigger started ONCE per frame when filtered abs row 6 completes!
                 if (f_is6 && f_col == 10'd719) pf_st <= !pf_st;
             end
