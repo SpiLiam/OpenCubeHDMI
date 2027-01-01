@@ -96,6 +96,8 @@ module raisr_3x (
     reg       adv_fa_1   /* synthesis syn_preserve = 1 */;
     reg       adv_fa_2   /* synthesis syn_preserve = 1 */;
     reg [9:0] col_span_q /* synthesis syn_preserve = 1 */;
+    // r_fa_fill of the next clock (declared with the column FIFO below) is 2 or less.
+    wire      fa_load_next;
     always @(posedge clk) begin
         col_span_q <= col_span;
         adv_yc_c   <= !wr_fill && adv_yc;
@@ -105,10 +107,10 @@ module raisr_3x (
         adv_yc_q3  <= !wr_fill && adv_yc;
         adv_yc_q4  <= !wr_fill && adv_yc;
         adv_fa_c   <= !wr_fill && adv_fa;
-        adv_fa_m1  <= !wr_fill && adv_fa;
-        adv_fa_0   <= !wr_fill && adv_fa;
-        adv_fa_1   <= !wr_fill && adv_fa;
-        adv_fa_2   <= !wr_fill && adv_fa;
+        adv_fa_m1  <= !wr_fill && adv_fa && fa_load_next;
+        adv_fa_0   <= !wr_fill && adv_fa && fa_load_next;
+        adv_fa_1   <= !wr_fill && adv_fa && fa_load_next;
+        adv_fa_2   <= !wr_fill && adv_fa && fa_load_next;
     end
 
     // ------------------------------------------------------------ Section 1: 0-DSP gradient & coherence (adv_r0 -> adv_yc)
@@ -293,11 +295,17 @@ module raisr_3x (
     end
 
     // ------------------------------------------------------------ Section 2: Column alignment FIFO (adv_yc -> adv_fa)
-    reg [1:0]  r_yc_state;
-    reg [2:0]  r_fa_fill_m1 /* synthesis syn_preserve = 1 */;
-    reg [2:0]  r_fa_fill_0  /* synthesis syn_preserve = 1 */;
-    reg [2:0]  r_fa_fill_1  /* synthesis syn_preserve = 1 */;
-    reg [2:0]  r_fa_fill_2  /* synthesis syn_preserve = 1 */;
+    // The load enables and selects below are flip-flops, so that no logic stands before the 86-bit banks:
+    // yc_two is 1 from the third column of a line on; adv_fa_m1..2 are only set when their cell really loads
+    // (three columns or fewer left to wait), and fa_is2_* tells the last fill load from a normal shift.
+    reg        r_yc_seen;
+    reg        yc_two_q0    /* synthesis syn_preserve = 1 */;
+    reg        yc_two_q1    /* synthesis syn_preserve = 1 */;
+    reg        yc_two_q2    /* synthesis syn_preserve = 1 */;
+    reg        yc_two_q3    /* synthesis syn_preserve = 1 */;
+    reg        fa_is2_m1    /* synthesis syn_preserve = 1 */;
+    reg        fa_is2_0     /* synthesis syn_preserve = 1 */;
+    reg        fa_is2_1     /* synthesis syn_preserve = 1 */;
     reg [2:0]  r_fa_fill;
     reg [85:0] col_q0, col_q1, col_q2, col_q3, col_q4;
     reg [85:0] cand_d1 /* synthesis syn_srlstyle = "registers" */;
@@ -308,70 +316,46 @@ module raisr_3x (
     reg [31:0] cm1_y_d1, c0_y_d1, c1_y_d1, c2_y_d1;
     reg [53:0] c0_g_d1, c1_g_d1;
 
+    assign fa_load_next = (r_fa_fill <= 3'd2) || (r_fa_fill == 3'd3 && adv_fa_c);
+    wire fa_is2_next = (r_fa_fill == 3'd2 && !adv_fa_c) || (r_fa_fill == 3'd3 && adv_fa_c);
+
     always @(posedge clk) begin
+        fa_is2_m1 <= fa_is2_next;
+        fa_is2_0  <= fa_is2_next;
+        fa_is2_1  <= fa_is2_next;
         if (wr_fill) begin
-            r_yc_state   <= 2'd0;
-            r_fa_fill    <= 3'd7;
-            r_fa_fill_m1 <= 3'd7;
-            r_fa_fill_0  <= 3'd7;
-            r_fa_fill_1  <= 3'd7;
-            r_fa_fill_2  <= 3'd7;
+            r_yc_seen <= 1'b0;
+            yc_two_q0 <= 1'b0; yc_two_q1 <= 1'b0; yc_two_q2 <= 1'b0; yc_two_q3 <= 1'b0;
+            r_fa_fill <= 3'd7;
         end else begin
             if (adv_yc_c) begin
-                if (r_yc_state == 2'd0)      r_yc_state <= 2'd1;
-                else if (r_yc_state == 2'd1) r_yc_state <= 2'd2;
+                r_yc_seen <= 1'b1;
+                yc_two_q0 <= r_yc_seen; yc_two_q1 <= r_yc_seen;
+                yc_two_q2 <= r_yc_seen; yc_two_q3 <= r_yc_seen;
             end
-            if (adv_fa_c && (r_fa_fill != 3'd0)) begin
-                r_fa_fill    <= r_fa_fill - 3'd1;
-                r_fa_fill_m1 <= r_fa_fill - 3'd1;
-                r_fa_fill_0  <= r_fa_fill - 3'd1;
-                r_fa_fill_1  <= r_fa_fill - 3'd1;
-                r_fa_fill_2  <= r_fa_fill - 3'd1;
-            end
+            if (adv_fa_c && (r_fa_fill != 3'd0))
+                r_fa_fill <= r_fa_fill - 3'd1;
         end
     end
 
     always @(posedge clk) begin
-        if (adv_yc_q0) begin
-            if (r_yc_state == 2'd1)      col_q0 <= bundle_s8;
-            else if (r_yc_state == 2'd2) col_q0 <= col_q1;
-        end
-        if (adv_yc_q1) begin
-            if (r_yc_state == 2'd1)      col_q1 <= bundle_s8;
-            else if (r_yc_state == 2'd2) col_q1 <= col_q2;
-        end
-        if (adv_yc_q2) begin
-            if (r_yc_state == 2'd1)      col_q2 <= bundle_s8;
-            else if (r_yc_state == 2'd2) col_q2 <= col_q3;
-        end
-        if (adv_yc_q3) begin
-            if (r_yc_state == 2'd1)      col_q3 <= bundle_s8;
-            else if (r_yc_state == 2'd2) col_q3 <= col_q4;
-        end
-        if (adv_yc_q4) begin
-            if (r_yc_state != 2'd0)      col_q4 <= bundle_s8;
-        end
+        // The first column of a line is also loaded into col_q0..q4 (it is loaded again with the second one,
+        // long before any cell reads the bank), so the enables need no state.
+        if (adv_yc_q0) col_q0 <= yc_two_q0 ? col_q1 : bundle_s8;
+        if (adv_yc_q1) col_q1 <= yc_two_q1 ? col_q2 : bundle_s8;
+        if (adv_yc_q2) col_q2 <= yc_two_q2 ? col_q3 : bundle_s8;
+        if (adv_yc_q3) col_q3 <= yc_two_q3 ? col_q4 : bundle_s8;
+        if (adv_yc_q4) col_q4 <= bundle_s8;
 
         cand_d1 <= col_q0;
         cand_d2 <= cand_d1;
         cand_d3 <= cand_d2;
         cand_d4 <= cand_d3;
 
-        if (adv_fa_m1) begin
-            if (r_fa_fill_m1 == 3'd2)      cell_m1 <= cand_d4;
-            else if (r_fa_fill_m1 <= 3'd1) cell_m1 <= cell_0;
-        end
-        if (adv_fa_0) begin
-            if (r_fa_fill_0 == 3'd2)      cell_0 <= cand_d4;
-            else if (r_fa_fill_0 <= 3'd1) cell_0 <= cell_1;
-        end
-        if (adv_fa_1) begin
-            if (r_fa_fill_1 == 3'd2)      cell_1 <= cand_d4;
-            else if (r_fa_fill_1 <= 3'd1) cell_1 <= cell_2;
-        end
-        if (adv_fa_2) begin
-            if (r_fa_fill_2 <= 3'd2)      cell_2 <= cand_d4;
-        end
+        if (adv_fa_m1) cell_m1 <= fa_is2_m1 ? cand_d4 : cell_0;
+        if (adv_fa_0)  cell_0  <= fa_is2_0  ? cand_d4 : cell_1;
+        if (adv_fa_1)  cell_1  <= fa_is2_1  ? cand_d4 : cell_2;
+        if (adv_fa_2)  cell_2  <= cand_d4;
 
         cm1_y_d1 <= cell_m1[85:54];
         c0_y_d1  <= cell_0[85:54];
