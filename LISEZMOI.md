@@ -1,6 +1,6 @@
 # OpenCubeHDMI
 
-Sortie HDMI **720p, 1080p et 1920×1440 (4:3)** **avec le son** et **super-résolution Vague II RAISR 12-tap** (0 SDRAM) pour la GameCube, sur une puce Gowin **GW5A-25**. [English version](README.md)
+Sortie HDMI **720p, 1080p et 1920×1440 (4:3)** **avec le son** et **super-résolution Vague III RAISR 16-tap D4** (0 SDRAM) pour la GameCube, sur une puce Gowin **GW5A-25**. [English version](README.md)
 
 > **Projet qui démarre. Rien n'a encore tourné sur une vraie carte, ni avec une vraie console.**
 > Tout ce qui suit est vérifié seulement en simulation (Verilator + `prim_sim.v`) et par l'analyse temporelle statique Gowin EDA. N'achetez rien et ne soudez rien sur cette seule base.
@@ -9,17 +9,19 @@ Sortie HDMI **720p, 1080p et 1920×1440 (4:3)** **avec le son** et **super-réso
 
 ## Aperçus visuels (simulation Verilator TMDS 10 bits réelle)
 
-### Vague II — Super-résolution RAISR 12-tap temps réel (1440p, 0 SDRAM)
+### Vague III — Super-résolution RAISR 16-tap D4 temps réel (1440p, 0 SDRAM)
 
-Décodé directement depuis le **flux TMDS 10 bits réel** de `bench_cube` (`PIC_DELAY = 70`) sur des captures natives `1×` (`720×480`) de *Mario Kart: Double Dash!!* (`+1,23 dB Y`) et *The Legend of Zelda: The Wind Waker* (`+2,76 dB Y`) — côte à côte face à `SHARP` et à la référence HD Dolphin 3× :
+Décodé directement depuis le **flux TMDS 10 bits réel** de `bench_cube` (`PIC_DELAY = 67`) sur des captures natives `1×` (`720×480`) de *Mario Kart: Double Dash!!* (`26,56 / 29,05 dB`, `SSIM-Y 0,9275`, spikes `>60` : `35 → 27`) et *The Legend of Zelda: The Wind Waker* (`30,20 / 33,72 dB`, `SSIM-Y 0,9696`, spikes crop `>40` : `5 → 3` vs `GT = 93`) — côte à côte face à `SHARP` et à la référence HD Dolphin 3× :
 
-![Comparaison Vague II RAISR 1440p RTL](docs/wave-ii-raisr.png)
+![Comparaison Vague III RAISR 1440p RTL](docs/wave-iii-raisr.png)
+
+*(Le comparatif Vague II précédent est conservé dans [`docs/wave-ii-raisr.png`](docs/wave-ii-raisr.png).)*
 
 ### Presets en un clic, validation 12 jeux & OSD animé
 
 Rendus produits à partir de **12 vraies captures GameCube** (*Mario Kart: Double Dash!!*, *Wind Waker*, *Super Mario Sunshine*, *Luigi's Mansion*, *Metroid Prime*, *Star Fox Adventures*, *Pikmin 2*, *Sonic Heroes*, *Mario Party 5*, *Pokémon Colosseum*, *Tales of Symphonia*, *FF: Crystal Chronicles*) en `480p`/`480i`/`576p`/`576i` × `720p`/`1080p`/`1440p` — **[rapport visuel presets (`docs/PRESETS.md`)](docs/PRESETS.md)** · **[matrice de compatibilité 12/12 (`docs/COMPATIBILITY.md`)](docs/COMPATIBILITY.md)** :
 
-| Défilement des presets (`HD PURE` → `HD RAISR` → `CRT BVM`) + loupe 4× | Galerie animée 12 jeux Vague II décodée TMDS (`12/12 PASS`) |
+| Défilement des presets (`HD PURE` → `HD RAISR` → `CRT BVM`) + loupe 4× | Galerie animée 12 jeux Vague III décodée TMDS (`12/12 PASS`) |
 |---|---|
 | ![Démo des presets](docs/presets-demo.gif) | ![Galerie 12 jeux](docs/games-showcase.gif) |
 
@@ -39,7 +41,7 @@ Généré directement depuis `src/menu_view.v`, `src/menu_text.v` et le mélange
 
 ## Pourquoi
 
-Les mods HDMI libres habituels sortent l'image native de la console (jusqu'au 480p) et laissent la télé l'agrandir. OpenCubeHDMI l'agrandit directement dans le FPGA avec **moins de 1 ms de latence** et **zéro SDRAM externe**, en **720p, 1080p et 1920×1440 (4:3)**, avec bascule dynamique d'horloge (`3× PLLA + DCS`), **super-résolution Vague II RAISR 12-tap**, **LUT 3D tétraédrique `9³×8` 12 bits** + dithering TPDF, scanlines CRT bloom & masques phosphore, DSP Audio Pro, menu à l'écran 2 pages, persistance Flash SPI NOR, interface USB-C WebSerial et auto-test TV sans soudure.
+Les mods HDMI libres habituels sortent l'image native de la console (jusqu'au 480p) et laissent la télé l'agrandir. OpenCubeHDMI l'agrandit directement dans le FPGA avec **moins de 1 ms de latence** et **zéro SDRAM externe**, en **720p, 1080p et 1920×1440 (4:3)**, avec bascule dynamique d'horloge (`3× PLLA + DCS`), **super-résolution Vague III RAISR 16-tap D4**, **LUT 3D tétraédrique `9³×8` 12 bits** + dithering TPDF, scanlines CRT bloom & masques phosphore, DSP Audio Pro, menu à l'écran 2 pages, persistance Flash SPI NOR, interface USB-C WebSerial et auto-test TV sans soudure.
 
 ## Où on en est
 
@@ -47,7 +49,7 @@ Les mods HDMI libres habituels sortent l'image native de la console (jusqu'au 48
 |---|---|
 | Émetteur HDMI 720p / 1080p / 1440p CVT-RB `+H/-V`, 50 et 60 Hz, Auto Game Mode, SPD `0x83`, HDMI 2.1 ALLM `0x81`, GCP `AVMUTE`, mode DVI, Audio Pro 32/48 kHz atomique | vérifié en simulation |
 | Lecture du port numérique GameCube : 480p, 480i, 240p (263 et 262 lignes, GBI/Swiss), et en 50 Hz 576p, 576i, 288p (312/313 lignes) | vérifié en simulation |
-| Agrandisseur sur tampons de lignes (40 rangées × 720 px, 0 SDRAM, `< 1 ms`) : **4:3 et 16:9**, **`SHARP` / `SMOOTH` / `CRISP` / `ULTRA` (RAISR 12-tap Vague II)**, dé-dithering Bayer 2D + CAS 2D sélectif à 54 MHz, ELA 5 directions latence 0, scanlines CRT bloom & 6 masques, **LUT 3D tétraédrique `9³×8` 12 bits + dithering TPDF**, 5 modes zoom/crop (`INT 2X` sans rebouclage), `BT.601`/`BT.709` 9 bits Full/TV Limited, `BARS`/`GRID`/`PLUGE`/`CHECK` | vérifié en simulation + Gowin STA (Rev A et Rev B) |
+| Agrandisseur sur tampons de lignes (40 rangées × 720 px, 0 SDRAM, `< 1 ms`) : **4:3 et 16:9**, **`SHARP` / `SMOOTH` / `CRISP` / `ULTRA` (RAISR 16-tap D4 Vague III)**, pré-filtre `C3_pre` à 54 MHz (dé-dithering damier Y + dé-striping chroma cosité + CAS 2D sélectif), ELA 5 directions latence 0, scanlines CRT bloom & 6 masques, **LUT 3D tétraédrique `9³×8` 12 bits + dithering TPDF**, 5 modes zoom/crop (`INT 2X` sans rebouclage), `BT.601`/`BT.709` 9 bits Full/TV Limited, `BARS`/`GRID`/`PLUGE`/`CHECK` | vérifié en simulation + Gowin STA (Rev A et Rev B) |
 | Menu translucide **2 pages / 14 lignes** (7 presets en un clic, toast 2 s, télémétrie `AUD:48/32/NO` + VU-mètres stéréo, 3 profils auto, retour auto 15 s, masquage auto 30 s) + Joybus sans conflit (`L+R+X+Y`, calibration stick `0x41` Origin, reset usine `S2` / `L+R+X+Y+Start` 3 s) | vérifié en simulation |
 | Flash SPI NOR 8 Mo (`src/flash_cfg.v`, ping-pong 4 Ko `0x7FE000`/`0x7FF000`, CRC-16-CCITT, sentinel `0x5A`), pont USB-C UART + UI WebSerial (`src/uart_bridge.v`, `tools/opencube-ui.html`), auto-test TV sans soudure (`src/gc_synth.v`, `src/pll_self.v`, `src/top_selftest.v`) | vérifié en simulation |
 | Bascule dynamique `148,352 MHz` ↔ `178,022 MHz` (`3× PLLA + DCS`) | vérifié avec les modèles Gowin |
@@ -55,41 +57,38 @@ Les mods HDMI libres habituels sortent l'image native de la console (jusqu'au 48
 | Assigner les broches finales (vidéo, audio, Joybus, UART, Flash) et tester sur une vraie console | à faire |
 | 480i 3D sans scintillement (SDRAM optionnelle) | à faire |
 
-## Vague II — Super-résolution RAISR 12-tap temps réel (0 SDRAM)
+## Vague III — RAISR 16-tap 4×4 D4-folded 8 phases & `C3_pre` (0 SDRAM)
 
-La Vague II remplace le post-filtre `fxaa_lite.v` par un **agrandisseur de luminance appris RAISR / Learned-EASU 12-tap en virgule fixe pure** (1 px/cycle) tenant exactement dans les **56/56 BSRAM** et **26,5/28 DSP** de la GW5A-25 — et fermant **≥ 178,017 MHz (`TNS = 0,000`)** sur **Rev A comme sur Rev B** avec **le même RTL** (`PIC_DELAY = 70`).
+La Vague III améliore la Vague II dans le **même budget exact `56/56` BSRAM et `26,5/28` DSP** de la GW5A-25 — avec 3 cycles de latence en moins (`PIC_DELAY = 67`), une consommation réduite (`505,47 / 505,44 mW`), une **marge Rev B portée à `191,582 MHz`** (`+13,56 MHz` !) et **Rev A fermée à `178,203 MHz` (`TNS = 0,000`, `RAM16 = 0`)** avec le même RTL exact.
 
 ### Architecture matérielle
 
-- **`src/raisr_3x.v` (latence 22 cycles après `c_d1`, `+18` cycles vs `mixed`) :**
-  - **Classificateur 0-DSP gradient / cohérence / 16 angles** : diviseur restaurateur 4 étages `ratio_q4` + LUT `sq4` 17 entrées (`agx_2`/`agy_2` sur `gx_1`/`gy_1` enregistrés) et encodeur `R3a/R3b` + seuils 11 bits pipelinés.
-  - **Mélanges H/V `85/256` pipelinés** : `(5 × 17) / 256` sur 1 additionneur par cycle (registres scalaires, 0 multiplieur).
-  - **6× `sdpb16_delay #(.DELAY(12))` 16 bits** : exactement **1 BSRAM physique par banque** (6 BSRAM au total, **0 SSRAM** sur Rev A) en évitant le doublement des `SDPB` 32 bits.
-  - **12× `MULT12X12` signés (`6,0 DSP`)** : `PREG` + `OREG` + tampon fabric `p8_f` préservé, arbre d'addition à 2 entrées préservé (`s9 → s10 → s11 → R11b >>> 7`) et **clamp anti-halo strict `[min4, max4]` (`m = 0`) + studio-Y `[16, 235]` en 1 seul niveau**.
-- **`src/raisr_rom.v` (généré par `tools/raisr_rom.py`) :** 512 × 12 poids `int8` (`somme == 128` vérifiée sur 512/512 entrées, index `{phase_idx[2:0], angle_bin[3:0], len2_bin[1:0]}`) stockés dans **3× pROM `512×36` synchrones** (3 BSRAM).
-- **`src/enlarge.v` & `src/line_buf.v` :** lecture **4 rangées sur cycle libre sans BSRAM additionnelle** dans le tampon circulaire 40 lignes existant (`30 SDPB`), alignement `fcx_pipe` exact 20 cycles et `col_span_r` constant par mode de zoom.
-- **`src/pre_filter.v` (`cas_en`) :** conserve le dé-dithering Bayer 2D RGB565 partout, mais n'active le CAS 2D 1× qu'en `CRISP` (`edge54 == 2'd2`) pour éviter tout pré-halo en `ULTRA` / `HD RAISR`.
+- **`src/pre_filter.v` (`C3_pre` / `c3ab_best` à 54 MHz) :** remplace les 16× `soft_res` par un dé-dithering damier Bayer Y sélectif + dé-striping vertical chroma `[1,2,1]/4` guidé par `Y` cosité + arrondi zéro-biais `towards_c` (CAS 2D conservé pour `CRISP`).
+- **`src/raisr_3x.v` (latence 19 cycles après `c_d1`, `+15` cycles vs `mixed`) :**
+  - **8 phases D4-folded `qtr_plus_third` (Set B)** : replie `{0, 1/4, 1/3, 1/2, 2/3, 3/4, 1}` en 8 phases canoniques dans les **mêmes 3× pROM `512×36`** via un permuteur 4×4 D4 à 2 étages et des contrôles `fcx_pre` enregistrés.
+  - **16-tap 4×4 complet (`C4a`, 0 DSP supplémentaire)** : **4 poids CSD 3 bits** (`{0, ±2, ±4, ±8}`) packés dans les 12 bits `[35:32]` auparavant inutilisés (`1 321 / 2 048` coins non nuls, `somme == 128`), retardés sur 8 registres scalaires et additionnés en `R11a` avec l'arrondi `+64`.
+  - **Blend gradient 2 cycles shift-only + `R2_d4` + `6× sdpb16_delay #(.DELAY(8))`** : `0` SSRAM sur Rev A, `syn_preserve` sur `w6`, capture `cc6_r0/r1/r2` par pROM et réplication `rom_addr_0/1/2`.
+- **`src/raisr_rom.v` (`tools/raisr_rom.py`) :** 512 × (`12 int8 + 4 × 3 bits CSD`), `somme == 128` vérifiée sur 512/512 entrées (`3 pROM + 14 pROMX9`).
+- **`src/enlarge.v` :** quantification sous-pixel 3 bits `fcy_raw`/`fcx_s0` (`0..6`), `mix_s0..14` et `fcx_pre = fcx_pipe[19]`.
 
 ### Benchmark hors-échantillon (6 jeux jamais vus, entraîné sur 18 jeux 3D Dolphin disjoints)
 
-Évalué en virgule fixe exacte face à la référence Dolphin 3× HD sur 6 jeux mis de côté (*Mario Kart: Double Dash!!*, *Wind Waker*, *Metroid Prime*, *Pikmin 2*, *Sonic Heroes*, *Super Mario Sunshine*) :
+| Mode HDMI réel | Clean `B1 → W3` (PSNR-Y) | Spikes clean (`>60`) | Bayer `B1 → W3` (PSNR-Y) | Spikes Bayer (`>60`) | Victoires |
+|---|---|---|---|---|---|
+| **1440p (`8/3 × 3`)** | `32,3576 → 32,5246` (**`+0,1670 dB`**) | `15 → 0` | `31,4313 → 31,5875` (**`+0,1562 dB`**) | `22 → 0` | **6 / 6** |
+| **1080p 4:3 (`2 × 2,25`)** | `32,5326 → 32,8143` (**`+0,2818 dB`**) | `34 → 0` | `31,5629 → 31,8159` (**`+0,2529 dB`**) | `56 → 0` | **6 / 6** |
+| **1080p 16:9 (`8/3 × 2,25`)** | `32,2181 → 32,5695` (**`+0,3514 dB`**) | `35 → 26` | `31,2833 → 31,6245` (**`+0,3412 dB`**) | `49 → 27` | **6 / 6** |
 
-| Entrée | Algorithme | PSNR-RGB | PSNR-Y | SSIM-RGB | SSIM-Y | Ratio JAG | Edge-PSNR-Y | Halo |
-|---|---|---|---|---|---|---|---|---|
-| `gc_ycbcr422` | Vague I (`ultra` / FXAA-lite) | 27,73 dB | 28,62 dB | 0,9045 | 0,9181 | 0,8420 | 19,10 dB | 0,0475 |
-| `gc_ycbcr422` | W2 T1 (`MuLUT`) | 29,81 dB | 30,92 dB | 0,9299 | 0,9444 | 0,6611 | 21,52 dB | 0,0102 |
-| `gc_ycbcr422` | W2 T2 (`FSR-EASU`) | 29,82 dB | 30,94 dB | 0,9300 | 0,9434 | 0,6514 | 21,60 dB | 0,0059 |
-| `gc_ycbcr422` | **B1 (`RAISR m=0`, implémenté)** | **29,93 dB (`+2,20`)** | **31,08 dB (`+2,45`)** | **0,9314** | **0,9451** | **0,6565 (`-22,0 %`)** | **21,71 dB (`+2,61`)** | **0,0071 (`-85 %`)** |
-| `gc_rgb565_bayer` | Vague I (`ultra` / FXAA-lite) | 26,91 dB | 28,00 dB | 0,8972 | 0,9135 | 0,9094 | 18,98 dB | 0,0417 |
-| `gc_rgb565_bayer` | W2 T2 (`FSR-EASU`) | 28,65 dB | 30,00 dB | 0,9037 | 0,9303 | 0,6965 | 21,50 dB | 0,0052 |
-| `gc_rgb565_bayer` | **B1 (`RAISR m=0`, implémenté)** | **28,76 dB (`+1,85`)** | **30,16 dB (`+2,16`)** | **0,9076** | **0,9346** | **0,7178 (`-21,1 %`)** | **21,61 dB (`+2,63`)** | **0,0062 (`-85 %`)** |
+### Validation RTL TMDS 10 bits sur vrais jeux (`PIC_DELAY = 67`)
 
-### Validation RTL 1440p TMDS 10 bits sur vrais jeux (`PIC_DELAY = 70`)
-
-| Jeu (480p → 1920×1440) | `SHARP` (RGB / Y) | **Vague II `RAISR` (RGB / Y)** | Gain (`ΔY` / `ΔRGB`) | Alignement |
-|---|---|---|---|---|
-| *Mario Kart: Double Dash!!* | 25,58 dB / 27,83 dB | **26,54 dB / 29,05 dB** | **`+1,23 dB Y`** / `+0,96 dB RGB` | `(1, 0)` (identique `SHARP` et `RAISR`) |
-| *The Wind Waker* | 28,13 dB / 30,81 dB | **30,07 dB / 33,58 dB** | **`+2,76 dB Y`** / `+1,94 dB RGB` | **`(0, 0)` exact** |
+| Jeu & mode | `SHARP` (RGB / Y) | Vague II `90ec7d8` (RGB / Y) | **Vague III (RGB / Y)** | `SSIM-Y` (V2 → V3) | Spikes (`>40` crop / `>60` full) |
+|---|---|---|---|---|---|
+| *mkdd* **1440p** *(GT bilin)* | `25,583 / 27,828 dB` | `26,538 / 29,054 dB` | **`26,561 / 29,052 dB`** | `0,9259 → 0,9275` | `0 → 0` / **`35 → 27`** |
+| *ww* **1440p** *(GT bilin)* | `28,126 / 30,814 dB` | `30,070 / 33,577 dB` | **`30,198 / 33,723 dB`** | `0,9677 → 0,9696` | **`5 → 3`** *(GT=93)* / **`201 → 169`** |
+| *mkdd* **1080p 4:3** *(Lanczos)* | `25,594 / 27,860 dB` | — | **`26,484 / 28,951 dB`** (`+1,091 dB Y`) | `0,9292` | `1 → 0` / `199 → 40` |
+| *mkdd* **1080p 16:9** *(Lanczos)* | `25,655 / 27,949 dB` | — | **`26,378 / 28,800 dB`** (`+0,851 dB Y`) | `0,9234` | `0 → 0` / `86 → 16` |
+| *ww* **1080p 4:3** *(Lanczos)* | `28,232 / 30,907 dB` | — | **`30,132 / 33,496 dB`** (`+2,589 dB Y`) | `0,9709` | `261 → 15` / `664 → 241` |
+| *ww* **1080p 16:9** *(Lanczos)* | `28,399 / 31,136 dB` | — | **`30,022 / 33,221 dB`** (`+2,086 dB Y`) | `0,9678` | `144 → 2` / `280 → 106` |
 
 ## Les 7 presets en un clic
 
@@ -99,12 +98,12 @@ Accessibles depuis **OSD Page 2 `[2/2]` → `PRESET`** (**`L` / `R` / `Z`** pour
 |---|---|---|---|---|---|---|---|
 | `0` | `< CUSTOM >` | libre | libre | libre | libre | libre | Réglage manuel personnalisé |
 | `1` / `q1` | `< HD PURE>` | `SHARP` | `OFF` | `OFF` | `OFF` | `FIT` | Image numérique pure à pixels carrés, zéro filtre ajouté |
-| `2` / `q2` | `<HD ULTRA>` | `ULTRA` (RAISR) | `OFF` | `OFF` | `VIVID` | `FIT` | RAISR 12-tap Vague II + dé-dither Bayer 2D + LUT 3D `VIVID` + TPDF |
+| `2` / `q2` | `<HD ULTRA>` | `ULTRA` (RAISR) | `OFF` | `OFF` | `VIVID` | `FIT` | RAISR 16-tap D4 Vague III + `C3_pre` + LUT 3D `VIVID` + TPDF |
 | `3` / `q3` | `< CRT PVM>` | `CRISP` | `MED` | `GRILLE` | `CRT 2.4` | `FIT` | Moniteur Trinitron/PVM (scanlines bloom + grille verticale RGB) |
 | `4` / `q4` | `< CRT TV >` | `SMOOTH` | `LOW` | `SLOT` | `WARM D55` | `FIT` | Téléviseur cathodique chaleureux (masque slot décalé) |
 | `5` / `q5` | `< CRT BVM>` | `SHARP` | `HIGH` | `RGB 3PX` | `CRT 2.4` | `FIT` | Moniteur broadcast défini avec triades phosphore RVB |
 | `6` / `q6` | `< GBP LCD>` | `SHARP` | `OFF` | `LCD GRD` | `GBA/GBP` | `GBP` | Game Boy Player (grille LCD + palette portable) |
-| `7` / `q7` | `<HD RAISR>` | `ULTRA` (RAISR) | `OFF` | `OFF` | `OFF` | `FIT` | RAISR 12-tap Vague II avec **couleurs neutres** (`color_prof = 0`) |
+| `7` / `q7` | `<HD RAISR>` | `ULTRA` (RAISR) | `OFF` | `OFF` | `OFF` | `FIT` | RAISR 16-tap D4 Vague III avec **couleurs neutres** (`color_prof = 0`) |
 
 Tous les presets activent `DEINT = ELA`, `RANGE = FULL (0–255)` et `MATRIX = BT.601`.
 
@@ -112,7 +111,7 @@ Tous les presets activent `DEINT = ELA`, `RANGE = FULL (0–255)` et `MATRIX = B
 
 - **Tampons de lignes sans SDRAM (`< 1 ms` de latence) :** `15×` banques `SDPB` `1024×16` (`READ_MODE=1`) par moitié (**30 BSRAM**, **40 rangées × 720 px** — `INT 2X` sans rebouclage en `480p → 1080p`), gating `OCE` par banque et lecture 4 rangées sur cycle libre.
 - **Bascule dynamique d'horloge (`src/pll_cube.v`) :** `148,352 MHz` (`54 × 250 / 91`) en 720p (`half=1`) / 1080p et `178,022 MHz` (`54 × 300 / 91`) en 1920×1440 via `3× PLLA + DCS`, filtre de stabilité `wake_cnt` 64 cycles et registres `second_rst` / `locked_r`.
-- **Pipeline image (`src/pre_filter.v`, `src/enlarge.v`, `src/raisr_3x.v`, `src/raisr_rom.v`, `src/color_lut3d.v`, `PIC_DELAY = 70`) :** `4:3`/`16:9`, zoom/crop `FIT`/`INT`/`CROP640`/`CROP704`/`GBP`, dé-dithering Bayer 2D + CAS 2D conditionnel (`cas_en` en `CRISP`), `SHARP`/`SMOOTH`/`CRISP`/`ULTRA` (RAISR 12-tap), ELA 5 directions latence 0, matrice 9 bits `BT.601`/`BT.709`, Full/TV Limited, **LUT 3D tétraédrique `9×9×9 × 8` en 12 bits** (`12× pROMX9`) + dithering **TPDF `12 → 8` bits**, scanlines bloom, 6 masques phosphore et mires `BARS`/`GRID`/`PLUGE`/`CHECK`.
+- **Pipeline image (`src/pre_filter.v`, `src/enlarge.v`, `src/raisr_3x.v`, `src/raisr_rom.v`, `src/color_lut3d.v`, `PIC_DELAY = 67`) :** `4:3`/`16:9`, zoom/crop `FIT`/`INT`/`CROP640`/`CROP704`/`GBP`, pré-filtre `C3_pre` (dé-dithering damier Y + dé-striping chroma cosité + CAS 2D conditionnel `cas_en`), `SHARP`/`SMOOTH`/`CRISP`/`ULTRA` (RAISR 16-tap D4 8 phases), ELA 5 directions latence 0, matrice 9 bits `BT.601`/`BT.709`, Full/TV Limited, **LUT 3D tétraédrique `9×9×9 × 8` en 12 bits** (`12× pROMX9`) + dithering **TPDF `12 → 8` bits**, scanlines bloom, 6 masques phosphore et mires `BARS`/`GRID`/`PLUGE`/`CHECK`.
 - **HDMI 1.4b / 2.1 & Audio Pro (`src/hdmi_tx.v`, `src/cube_sound.v`) :** FIFO audio 4 banques, bascule atomique 32/48 kHz (`N = 4096 / 6144`, bits IEC-60958 dynamiques, `aud_flush`), ACR `~1000 Hz`, watchdog de pause, `0-BCLK` GC / `1-BCLK` Philips I2S, routage `STEREO`/`SWAP`/`MONO`/`MUTE`, gain `-12..+12 dB` (bypass bit-exact à `0 dB`), soft-clipper 3 étages (`±24576`), VU-mètre crête/clip, AVI Auto Game Mode & Underscan, SPD `0x83`, ALLM `0x81`, GCP `AVMUTE`, polarité CVT-RB `+H/-V` en 1440p et mode DVI.
 - **OSD 2 pages, Flash, UART & Auto-test (`src/menu.v`, `src/menu_view.v`, `src/pad.v`, `src/flash_cfg.v`, `src/uart_bridge.v`, `src/gc_synth.v`) :**
   - **Page 1 :** `SCREEN`, `ASPECT`, `EDGES`, `SCAN`, `MASK`, `DEINT`, `RANGE`, `HDMI`, `TEST`, `OK`.
@@ -123,23 +122,23 @@ Tous les presets activent `DEINT = ELA`, `RANGE = FULL (0–255)` et `MATRIX = B
 
 ## Chiffres vérifiés
 
-### Gowin EDA V1.9.11.03 Education (`GW5A-LV25MG121NC1/I0`, Vague II `PIC_DELAY = 70`, même RTL exact pour Rev A et Rev B)
+### Gowin EDA V1.9.11.03 Education (`GW5A-LV25MG121NC1/I0`, Vague III `PIC_DELAY = 67`, même RTL exact pour Rev A et Rev B)
 
 Contrainte `src/cube.sdc` (`clk = 178,017 MHz`, `clk54 = 53,999 MHz`) :
 
 | Mesure | Rev A | Rev B |
 |---|---|---|
-| **Fréquence max `clk`** *(cible `178,017 MHz`)* | **`178,055 MHz`** (`TNS = 0,000`) | **`179,503 MHz`** (`TNS = 0,000`) |
-| **Fréquence max `clk54`** *(cible `53,999 MHz`)* | **`71,739 MHz`** (`TNS = 0,000`) | **`78,138 MHz`** (`TNS = 0,000`) |
+| **Fréquence max `clk`** *(cible `178,017 MHz`)* | **`178,203 MHz`** (`TNS = 0,000`) | **`191,582 MHz`** (`TNS = 0,000`) |
+| **Fréquence max `clk54`** *(cible `53,999 MHz`)* | **`69,884 MHz`** (`TNS = 0,000`) | **`76,175 MHz`** (`TNS = 0,000`) |
 | **Violations timing (Setup / Hold)** | **`0 / 0`** | **`0 / 0`** |
-| **Consommation totale** | **`505,919 mW`** | **`505,919 mW`** |
-| **BSRAM** *(blocs 18 Kb)* | **`56 / 56` (`100 %`)** (`39 SDPB + 5 pROM + 12 pROMX9`) | **`56 / 56` (`100 %`)** (`39 SDPB + 5 pROM + 12 pROMX9`) |
-| **DSP** | **`26,5 / 28` (`95 %`)** (`25 MULT12X12 + 1 MULTADDALU12X12 + 13 MULTALU27X18`) | **`26,5 / 28` (`95 %`)** (`25 MULT12X12 + 1 MULTADDALU12X12 + 13 MULTALU27X18`) |
-| **Logique** | `15 066 / 23 040` (`66 %`) · **`RAM16 = 0`** | `15 476 / 23 040` (`68 %`) · `RAM16 = 45` |
-| **Registres** | `16 188 / 23 280` (`70 %`) (`16 167 Logic + 21 I/O`) | `15 439 / 23 280` (`67 %`) (`15 418 Logic + 21 I/O`) |
-| **CLS** | `10 988 / 11 520` (`96 %`) | `10 909 / 11 520` (`95 %`) |
+| **Consommation totale** | **`505,470 mW`** | **`505,441 mW`** |
+| **BSRAM** *(blocs 18 Kb)* | **`56 / 56` (`100 %`)** (`39 SDPB + 3 pROM + 14 pROMX9`) | **`56 / 56` (`100 %`)** (`39 SDPB + 3 pROM + 14 pROMX9`) |
+| **DSP** | **`26,5 / 28` (`95 %`)** (`25 MULT12X12`) | **`26,5 / 28` (`95 %`)** (`25 MULT12X12`) |
+| **Logique** | `15 272 / 23 040` (`67 %`) · **`RAM16 = 0`** | `15 609 / 23 040` (`68 %`) · `RAM16 = 35` |
+| **Registres** | `16 250 / 23 280` (`70 %`) (`16 229 Logic + 21 I/O`) | `15 493 / 23 280` (`67 %`) (`15 472 Logic + 21 I/O`) |
+| **CLS** | `11 091 / 11 520` (`97 %`, 429 libres) | `10 953 / 11 520` (`96 %`, 567 libres) |
 
-### Suite de simulation Docker (`tools/test.sh` + `prim_sim.v` : `1 243 ok / 0 BAD`)
+### Suite de simulation Docker (`tools/test.sh` + `prim_sim.v` : `1 235 ok / 0 BAD`)
 
 - **Mire HDMI, Auto Game Mode & SPD** (`bench`) : **18/18 ok**.
 - **OSD 2 pages, Joybus, preset `HD RAISR`, toast HUD & `menu_view`** (`bench_menu`) : **49/49 ok**.
@@ -152,10 +151,10 @@ Contrainte `src/cube.sdc` (`clk = 178,017 MHz`, `clk54 = 53,999 MHz`) :
 - **Wave F** (`240p262` 720p/1440p, `SLOT`/`SHADOW`, `PLUGE` 720p/TV, `DVI`, I2S `1-BCLK`, `48↔32 kHz`) : **147/147 ok**.
 - **Wave G** (`BT.709`, `RGB 3PX`, `LCD GRID`, `color_lut` 1/5/7, `INT`/`CROP640`/`GBP`) : **162/162 ok**.
 - **Wave H Audio Pro** (`SWAP`, `MONO`, `MUTE`, `+6 dB`, `-6 dB`) : **80/80 ok**.
-- **Wave I / II** (`INT 2X` 40 lignes, `1080p_ultra`, `1440p_ultra`, `1080p_ultra_vivid` avec RAISR Vague II + LUT 3D 12 bits) : **74/74 ok**.
+- **Wave I / II / III** (`INT 2X` 40 lignes, `1080p_ultra` `aligned_mean 10,03`, `1440p_ultra` `aligned_mean 15,04`, `1080p_ultra_vivid` avec RAISR 16-tap D4 Vague III + LUT 3D 12 bits) : **74/74 ok**.
 - **Modèles Gowin (`prim_sim.v`)** : **8/8 ok** (`bench_pll`, `bench_pll_cube` `148,37 / 178,00 / 148,37 MHz`, `bench_top` `3000/3000`, `bench_top_cube` `3000/3000` en 1080p & 1440p, élaboration GW5A `top_selftest`).
-- **Validation RTL 1440p sur vrais jeux** (*mkdd*, *ww*, `sharp` & `ultra/RAISR`) : **4/4 ok** (`1 247 ok / 0 BAD` cumulés).
-- **Matrice multi-jeux Vague II** (`test/check.py --real`, `480p`/`480i`/`576p`/`576i` × `720p`/`1080p`/`1440p`) : **[12/12 PASS (`207/207` vérifications)](docs/COMPATIBILITY.md)**.
+- **Validation RTL 1440p & 1080p sur vrais jeux** (*mkdd*, *ww*, `sharp` & `ultra/RAISR` × `1440p`/`1080p 4:3`/`1080p 16:9`) : **12/12 ok**.
+- **Matrice multi-jeux Vague III** (`test/check.py --real`, `480p`/`480i`/`576p`/`576i` × `720p`/`1080p`/`1440p`) : **[12/12 PASS (`207/207` vérifications)](docs/COMPATIBILITY.md)**.
 
 ### Modes console & totaux HDMI
 
@@ -179,7 +178,7 @@ La fiche technique de la puce autorise jusqu'à 2,0 Gbit/s par paire de sortie.
 |---|---|---|
 | 1280×720 | ~0,74 Gbit/s | implémenté & validé en simulation + Gowin STA |
 | 1920×1080 | 1,49 Gbit/s | implémenté & validé en simulation + Gowin STA |
-| 1920×1440 (4:3) | ~1,78 Gbit/s | implémenté & validé en simulation + Gowin STA (**`178,055 / 179,503 MHz`** vs `178,017 MHz`, `TNS = 0,000`) |
+| 1920×1440 (4:3) | ~1,78 Gbit/s | implémenté & validé en simulation + Gowin STA (**`178,203 / 191,582 MHz`** vs `178,017 MHz`, `TNS = 0,000`) |
 | 2560×1440 | ~2,42 Gbit/s | impossible sans puce HDMI externe (ex. MS7210) |
 
 ## Matériel pour l'essai

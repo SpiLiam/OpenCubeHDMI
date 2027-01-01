@@ -117,7 +117,7 @@ module enlarge #(
     reg [5:0]  even_row, odd_row;
     reg [5:0]  even_out_row, odd_out_row;
     reg        upper_is_0, upper_is_m1, upper_is_last_m1;
-    reg [1:0]  fcy_raw, fcy_out;
+    reg [2:0]  fcy_raw, fcy_out;
     reg        turn;
     reg        turn_row /* synthesis syn_preserve = 1 */;
     reg        turn_ce  /* synthesis syn_preserve = 1 */;
@@ -286,11 +286,14 @@ module enlarge #(
             even_out_row <= upper_m40[0] ? rm1 : rp2;
             odd_out_row  <= (upper == 10'd1023) ? 6'd1 : (upper_m40[0] ? rp2 : rm1);
         end
-        fcy_raw <= (above_all || below_all) ? 2'd0
-                 : (place_in < 8'd30)  ? 2'd0
-                 : (place_in < 8'd90)  ? 2'd1
-                 : (place_in < 8'd150) ? 2'd2
-                 : 2'd3;
+        fcy_raw <= (above_all || below_all) ? 3'd0
+                 : (place_in <= 8'd22)  ? 3'd0
+                 : (place_in <= 8'd52)  ? 3'd1
+                 : (place_in <= 8'd75)  ? 3'd2
+                 : (place_in <= 8'd104) ? 3'd3
+                 : (place_in <= 8'd127) ? 3'd4
+                 : (place_in <= 8'd157) ? 3'd5
+                 : 3'd6;
         fcy_out <= fcy_raw;
 
         // Raised-cosine scanline gain per line (0..256; bloom adds back bright luma).
@@ -454,11 +457,14 @@ module enlarge #(
             endcase
             default: share <= part >= 4'd11 ? 5'd16 : 5'd0;
         endcase
-        fcx_s0 <= (zoom_div != 2'd0) ? 2'd0
-                : (part <= 4'd2)     ? 2'd0
-                : (part <= 4'd7)     ? 2'd1
-                : (part <= 4'd13)    ? 2'd2
-                : 2'd3;
+        fcx_s0 <= (zoom_div != 2'd0) ? 3'd0
+                : (part <= 4'd1)     ? 3'd0
+                : (part <= 4'd4)     ? 3'd1
+                : (part <= 4'd6)     ? 3'd2
+                : (part <= 4'd9)     ? 3'd3
+                : (part <= 4'd11)    ? 3'd4
+                : (part <= 4'd14)    ? 3'd5
+                : 3'd6;
     end
 
     // ------------------------------------------------------------ read two rows, 5-dir ELA, mix them
@@ -888,12 +894,12 @@ module enlarge #(
         end
     end
 
-    // ------------------------------------------------------------ mix two columns + Wave II RAISR 3x luma
+    // ------------------------------------------------------------ mix two columns + Wave III RAISR 3x luma
     reg [4:0]  shares [0:19];
     reg [4:0]  share_out /* synthesis syn_preserve = 1 */;
-    reg [1:0]  fcx_s0;
-    reg [1:0]  fcx_pipe [0:19] /* synthesis syn_srlstyle = "registers" */;
-    reg [1:0]  fcx_out /* synthesis syn_preserve = 1 */;
+    reg [2:0]  fcx_s0;
+    reg [2:0]  fcx_pipe [0:19] /* synthesis syn_srlstyle = "registers" */;
+    reg [2:0]  fcx_out /* synthesis syn_preserve = 1 */;
     reg [23:0] full_a1 /* synthesis syn_srlstyle = "registers" */;
     reg [23:0] full_a2 /* synthesis syn_srlstyle = "registers" */;
     reg [23:0] full_a3 /* synthesis syn_srlstyle = "registers" */;
@@ -938,10 +944,11 @@ module enlarge #(
     wire [7:0] r_y0_w  = upper_is_m1 ? b3_d1 : a3_d1;
     wire [7:0] r_y1_w  = (upper_is_m1 || below_all) ? (upper_is_m1 ? b3_d1 : a3_d1) : b3_d1;
     wire [7:0] r_y2_w  = below_all ? a3_d1 : upper_is_last_m1 ? b3_d1 : a3_out;
+    wire [2:0] fcx_pre = fcx_pipe[19];
     wire [7:0] raisr_y;
     raisr_3x u_raisr (
         clk, raisr_en_r, wr_fill, advances[5], advances[13], advances[18], col_span_r,
-        r_ym1_w, r_y0_w, r_y1_w, r_y2_w, fcy_out, fcx_out, raisr_y
+        r_ym1_w, r_y0_w, r_y1_w, r_y2_w, fcy_out, fcx_out, fcx_pre, raisr_y
     );
 
     reg [23:0] mix_s0  /* synthesis syn_srlstyle = "registers" */;
@@ -959,19 +966,16 @@ module enlarge #(
     reg [23:0] mix_s12 /* synthesis syn_srlstyle = "registers" */;
     reg [23:0] mix_s13 /* synthesis syn_srlstyle = "registers" */;
     reg [23:0] mix_s14 /* synthesis syn_srlstyle = "registers" */;
-    reg [23:0] mix_s15 /* synthesis syn_srlstyle = "registers" */;
-    reg [23:0] mix_s16 /* synthesis syn_srlstyle = "registers" */;
-    reg [23:0] mix_s17 /* synthesis syn_srlstyle = "registers" */;
     always @(posedge clk) begin
         mix_s0  <= mixed;
-        mix_s1  <= mix_s0;  mix_s2  <= mix_s1;  mix_s3  <= mix_s2;
+        mix_s1  <= mix_s0;  mix_s2  <= mix_s1;
+        mix_s3  <= mix_s2;
         mix_s4  <= mix_s3;  mix_s5  <= mix_s4;  mix_s6  <= mix_s5;
         mix_s7  <= mix_s6;  mix_s8  <= mix_s7;  mix_s9  <= mix_s8;
         mix_s10 <= mix_s9;  mix_s11 <= mix_s10; mix_s12 <= mix_s11;
-        mix_s13 <= mix_s12; mix_s14 <= mix_s13; mix_s15 <= mix_s14;
-        mix_s16 <= mix_s15; mix_s17 <= mix_s16;
+        mix_s13 <= mix_s12; mix_s14 <= mix_s13;
     end
-    wire [23:0] mixed_fin = raisr_en_r ? {raisr_y, mix_s17[15:0]} : mix_s17;
+    wire [23:0] mixed_fin = raisr_en_r ? {raisr_y, mix_s14[15:0]} : mix_s14;
 
     // ------------------------------------------------------------ 9-bit BT.601 / BT.709 matrix (Full / TV Limited)
     reg signed [8:0]  y8 /* synthesis syn_preserve = 1 */;

@@ -237,7 +237,7 @@ module cube #(
         pf_write, pf_row, pf_col, pf_point, pf_started
     );
 
-    localparam PIC_DELAY = 70;
+    localparam PIC_DELAY = 67;
     wire [11:0] x, x_ext;
     wire [10:0] y, y_ext;
     wire        even, odd;
