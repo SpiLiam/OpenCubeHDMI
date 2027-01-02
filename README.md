@@ -86,18 +86,18 @@ Strictly out-of-sample Python RTL-exact comparison (**Wave III `C3_pre + D4 8-ph
 
 **18 / 18 wins** across all shipped HDMI modes vs Wave II `B1` (and over **`+2.3–2.8 dB`** above Wave I `fxaa_lite`).
 
-### Real-Game 10-Bit TMDS RTL Verification (`PIC_DELAY = 67`)
+### Real-Game 10-Bit TMDS RTL Verification (`acd9746`, `PIC_DELAY = 67`)
 
-Apples-to-apples 1440p (`1920×1440`, bilinear-resized Dolphin 3× HD GT matching Wave II baseline) and 1080p (`1080p 4:3` & `1080p 16:9`, Lanczos GT) decoded straight from the **10-bit TMDS wire**:
+1440p (`1920×1440`) and 1080p (`1080p 4:3` & `1080p 16:9`, Lanczos GT) decoded straight from the **10-bit TMDS wire** — comparing `SHARP`, Wave III initial (`6af8964`), and current **`acd9746`** (`str-w1080` edge-strength ROM + smooth chroma in `ULTRA`):
 
-| Game & Mode | `SHARP` (RGB / Y) | Wave II `90ec7d8` (RGB / Y) | **Wave III (RGB / Y)** | `SSIM-Y` (W2 → W3) | Spikes (`>40` crop / `>60` full) |
+| Game & Mode | `SHARP` (RGB / Y) | Wave III `6af8964` (RGB / Y) | **Current `acd9746` (RGB / Y)** | `SSIM` (RGB / Y) | Spikes (`>40` crop / `>60` full) |
 |---|---|---|---|---|---|
-| *mkdd* **1440p** *(bilin GT)* | `25.583 / 27.828 dB` | `26.538 / 29.054 dB` | **`26.561 / 29.052 dB`** | `0.9259 → 0.9275` | `0 → 0` / **`35 → 27`** |
-| *ww* **1440p** *(bilin GT)* | `28.126 / 30.814 dB` | `30.070 / 33.577 dB` | **`30.198 / 33.723 dB`** | `0.9677 → 0.9696` | **`5 → 3`** *(GT=93)* / **`201 → 169`** |
-| *mkdd* **1080p 4:3** *(Lanczos)* | `25.594 / 27.860 dB` | — | **`26.484 / 28.951 dB`** (`+1.091 dB Y`) | `0.9292` | `1 → 0` / `199 → 40` |
-| *mkdd* **1080p 16:9** *(Lanczos)* | `25.655 / 27.949 dB` | — | **`26.378 / 28.800 dB`** (`+0.851 dB Y`) | `0.9234` | `0 → 0` / `86 → 16` |
-| *ww* **1080p 4:3** *(Lanczos)* | `28.232 / 30.907 dB` | — | **`30.132 / 33.496 dB`** (`+2.589 dB Y`) | `0.9709` | `261 → 15` / `664 → 241` |
-| *ww* **1080p 16:9** *(Lanczos)* | `28.399 / 31.136 dB` | — | **`30.022 / 33.221 dB`** (`+2.086 dB Y`) | `0.9678` | `144 → 2` / `280 → 106` |
+| *mkdd* **1440p** *(Lanczos)* | `25.363 / 27.627 dB` | `26.295 / 28.783 dB` | **`26.497 / 28.793 dB`** (`+1.133 dB RGB`) | `0.8947 / 0.9246` | `0 → 0` / **`173 → 0`** |
+| *mkdd* **1080p 4:3** *(Lanczos)* | `25.594 / 27.860 dB` | `26.484 / 28.951 dB` | **`26.655 / 28.950 dB`** (`+1.061 dB RGB`) | `0.9033 / 0.9303` | `1 → 0` / **`199 → 0`** |
+| *mkdd* **1080p 16:9** *(Lanczos)* | `25.655 / 27.949 dB` | `26.378 / 28.800 dB` | **`26.503 / 28.802 dB`** (`+0.848 dB RGB`) | `0.8960 / 0.9245` | `0 → 0` / **`86 → 0`** |
+| *ww* **1440p** *(Lanczos)* | `27.826 / 30.494 dB` | `29.774 / 33.166 dB` | **`30.290 / 33.219 dB`** (**`+2.465 dB RGB`**) | `0.9541 / 0.9687` | **`292 → 1`** / **`728 → 2`** |
+| *ww* **1080p 4:3** *(Lanczos)* | `28.232 / 30.907 dB` | `30.132 / 33.496 dB` | **`30.600 / 33.523 dB`** (**`+2.367 dB RGB`**) | `0.9596 / 0.9728` | **`261 → 2`** / **`664 → 2`** |
+| *ww* **1080p 16:9** *(Lanczos)* | `28.399 / 31.136 dB` | `30.022 / 33.221 dB` | **`30.353 / 33.251 dB`** (**`+1.954 dB RGB`**) | `0.9556 / 0.9697` | **`144 → 0`** / **`280 → 8`** |
 
 ## 7 One-Click Presets
 
@@ -114,7 +114,7 @@ Accessible from **OSD Page 2 `[2/2]` → `PRESET`** (press **`L` / `R` / `Z`** t
 | `6` / `q6` | `< GBP LCD>` | `SHARP` | `OFF` | `LCD GRD` | `GBA/GBP` | `INT` | Game Boy Player, two lines a row at 1080p + LCD grid & handheld palette |
 | `7` / `q7` | `<HD RAISR>` | `ULTRA` (RAISR) | `OFF` | `OFF` | `OFF` | `FIT` | Wave III 16-tap D4 RAISR with **neutral color** (`color_prof = 0`) |
 
-All presets default to `DEINT = ELA`, `RANGE = FULL (0–255)`, and `MATRIX = BT.601`.
+All presets default to `RANGE = FULL (0–255)` and `MATRIX = BT.601`. (`HD ULTRA` and `HD RAISR` leave `DEINT = OFF` for `+0.8–1.1 dB` better `480i/576i` quality; the other presets default to `DEINT = ELA`.)
 
 ## Full System Architecture
 
@@ -171,7 +171,7 @@ Constrained by `src/cube.sdc` (`clk = 178.017 MHz`, `clk54 = 53.999 MHz`):
 - **Wave F** (`720p`/`1440p` `240p262`, `SLOT`/`SHADOW`, `720p`/`TV` `PLUGE`, `DVI`, `1-BCLK` I2S, live `48↔32 kHz` switch): **147/147 ok**.
 - **Wave G** (`BT.709`, `RGB 3PX`, `LCD GRID`, `color_lut` 1/5/7, `INT`/`CROP640` zoom): **144/144 ok**.
 - **Wave H Audio Pro** (`SWAP`, `MONO`, `MUTE`, `+6 dB`, `-6 dB`): **80/80 ok**.
-- **Wave I / II / III** (`INT 2X` 40-row wrap-free, `1080p_ultra` `aligned_mean 10.03`, `1440p_ultra` `aligned_mean 15.04`, `1080p_ultra_vivid` with Wave III 16-tap D4 RAISR + 12-bit 3D LUT): **74/74 ok**.
+- **Wave I / II / III** (`INT 2X` 40-row wrap-free, `1080p_ultra` `aligned_mean 10.58`, `1440p_ultra` `aligned_mean 17.27`, `bars 0.67/0.88`, `ramp 0.39/0.48`, `1080p_ultra_vivid` with Wave III 16-tap D4 RAISR + smooth chroma + 12-bit 3D LUT): **74/74 ok**.
 - **Saved settings** (`bench_save`): **15/15 ok**.
 - **Live changes, every row read is the right one** (`bench_live`: edge modes, console modes, zooms): **18/18 ok**.
 - **Each row has one color up to the last column** (`test/level.py`: 16:9 and 1440p, scanlines, `ULTRA`, `SMOOTH`, `CRISP`): **8/8 ok**.

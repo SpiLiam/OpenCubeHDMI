@@ -81,16 +81,18 @@ La Vague III améliore la Vague II dans le **même budget exact `56/56` BSRAM et
 
 > Mesures faites avec les premiers poids de la Vague III. Depuis, le troisième champ d'adresse est la hauteur du bord (`max(|dx|,|dy|)` à 4 / 8 / 32) et les poids ont été réentraînés : +0,003 à +0,013 dB en moyenne dans ces trois modes sur les mêmes jeux, donc les chiffres restent valables. Les couleurs sont maintenant mélangées de façon bilinéaire en `ULTRA` : +0,02 à +0,30 dB (RVB) sur quatre images de jeu.
 
-### Validation RTL TMDS 10 bits sur vrais jeux (`PIC_DELAY = 67`)
+### Validation RTL TMDS 10 bits sur vrais jeux (`acd9746`, `PIC_DELAY = 67`)
 
-| Jeu & mode | `SHARP` (RGB / Y) | Vague II `90ec7d8` (RGB / Y) | **Vague III (RGB / Y)** | `SSIM-Y` (V2 → V3) | Spikes (`>40` crop / `>60` full) |
+1440p (`1920×1440`) et 1080p (`1080p 4:3` & `1080p 16:9`, GT Lanczos) décodés directement depuis le **fil TMDS 10 bits** — comparatif `SHARP`, Vague III initiale (`6af8964`) et version actuelle **`acd9746`** (ROM par force d'arête `str-w1080` + chroma lisse en `ULTRA`) :
+
+| Jeu & mode | `SHARP` (RGB / Y) | Vague III `6af8964` (RGB / Y) | **Actuelle `acd9746` (RGB / Y)** | `SSIM` (RGB / Y) | Spikes (`>40` crop / `>60` full) |
 |---|---|---|---|---|---|
-| *mkdd* **1440p** *(GT bilin)* | `25,583 / 27,828 dB` | `26,538 / 29,054 dB` | **`26,561 / 29,052 dB`** | `0,9259 → 0,9275` | `0 → 0` / **`35 → 27`** |
-| *ww* **1440p** *(GT bilin)* | `28,126 / 30,814 dB` | `30,070 / 33,577 dB` | **`30,198 / 33,723 dB`** | `0,9677 → 0,9696` | **`5 → 3`** *(GT=93)* / **`201 → 169`** |
-| *mkdd* **1080p 4:3** *(Lanczos)* | `25,594 / 27,860 dB` | — | **`26,484 / 28,951 dB`** (`+1,091 dB Y`) | `0,9292` | `1 → 0` / `199 → 40` |
-| *mkdd* **1080p 16:9** *(Lanczos)* | `25,655 / 27,949 dB` | — | **`26,378 / 28,800 dB`** (`+0,851 dB Y`) | `0,9234` | `0 → 0` / `86 → 16` |
-| *ww* **1080p 4:3** *(Lanczos)* | `28,232 / 30,907 dB` | — | **`30,132 / 33,496 dB`** (`+2,589 dB Y`) | `0,9709` | `261 → 15` / `664 → 241` |
-| *ww* **1080p 16:9** *(Lanczos)* | `28,399 / 31,136 dB` | — | **`30,022 / 33,221 dB`** (`+2,086 dB Y`) | `0,9678` | `144 → 2` / `280 → 106` |
+| *mkdd* **1440p** *(Lanczos)* | `25,363 / 27,627 dB` | `26,295 / 28,783 dB` | **`26,497 / 28,793 dB`** (`+1,133 dB RGB`) | `0,8947 / 0,9246` | `0 → 0` / **`173 → 0`** |
+| *mkdd* **1080p 4:3** *(Lanczos)* | `25,594 / 27,860 dB` | `26,484 / 28,951 dB` | **`26,655 / 28,950 dB`** (`+1,061 dB RGB`) | `0,9033 / 0,9303` | `1 → 0` / **`199 → 0`** |
+| *mkdd* **1080p 16:9** *(Lanczos)* | `25,655 / 27,949 dB` | `26,378 / 28,800 dB` | **`26,503 / 28,802 dB`** (`+0,848 dB RGB`) | `0,8960 / 0,9245` | `0 → 0` / **`86 → 0`** |
+| *ww* **1440p** *(Lanczos)* | `27,826 / 30,494 dB` | `29,774 / 33,166 dB` | **`30,290 / 33,219 dB`** (**`+2,465 dB RGB`**) | `0,9541 / 0,9687` | **`292 → 1`** / **`728 → 2`** |
+| *ww* **1080p 4:3** *(Lanczos)* | `28,232 / 30,907 dB` | `30,132 / 33,496 dB` | **`30,600 / 33,523 dB`** (**`+2,367 dB RGB`**) | `0,9596 / 0,9728` | **`261 → 2`** / **`664 → 2`** |
+| *ww* **1080p 16:9** *(Lanczos)* | `28,399 / 31,136 dB` | `30,022 / 33,221 dB` | **`30,353 / 33,251 dB`** (**`+1,954 dB RGB`**) | `0,9556 / 0,9697` | **`144 → 0`** / **`280 → 8`** |
 
 ## Les 7 presets en un clic
 
@@ -107,7 +109,7 @@ Accessibles depuis **OSD Page 2 `[2/2]` → `PRESET`** (**`L` / `R` / `Z`** pour
 | `6` / `q6` | `< GBP LCD>` | `SHARP` | `OFF` | `LCD GRD` | `GBA/GBP` | `INT` | Game Boy Player, deux lignes par rangée en 1080p (grille LCD + palette portable) |
 | `7` / `q7` | `<HD RAISR>` | `ULTRA` (RAISR) | `OFF` | `OFF` | `OFF` | `FIT` | RAISR 16-tap D4 Vague III avec **couleurs neutres** (`color_prof = 0`) |
 
-Tous les presets activent `DEINT = ELA`, `RANGE = FULL (0–255)` et `MATRIX = BT.601`.
+Tous les presets utilisent `RANGE = FULL (0–255)` et `MATRIX = BT.601`. (`HD ULTRA` et `HD RAISR` laissent `DEINT = OFF` pour `+0,8–1,1 dB` en `480i/576i` ; les autres presets activent `DEINT = ELA`.)
 
 ## Architecture complète du système
 
@@ -153,7 +155,7 @@ Contrainte `src/cube.sdc` (`clk = 178,017 MHz`, `clk54 = 53,999 MHz`) :
 - **Wave F** (`240p262` 720p/1440p, `SLOT`/`SHADOW`, `PLUGE` 720p/TV, `DVI`, I2S `1-BCLK`, `48↔32 kHz`) : **147/147 ok**.
 - **Wave G** (`BT.709`, `RGB 3PX`, `LCD GRID`, `color_lut` 1/5/7, `INT`/`CROP640`) : **144/144 ok**.
 - **Wave H Audio Pro** (`SWAP`, `MONO`, `MUTE`, `+6 dB`, `-6 dB`) : **80/80 ok**.
-- **Wave I / II / III** (`INT 2X` 40 lignes, `1080p_ultra` `aligned_mean 10,03`, `1440p_ultra` `aligned_mean 15,04`, `1080p_ultra_vivid` avec RAISR 16-tap D4 Vague III + LUT 3D 12 bits) : **74/74 ok**.
+- **Wave I / II / III** (`INT 2X` 40 lignes, `1080p_ultra` `aligned_mean 10,58`, `1440p_ultra` `aligned_mean 17,27`, `bars 0,67/0,88`, `ramp 0,39/0,48`, `1080p_ultra_vivid` avec RAISR 16-tap D4 Vague III + chroma lisse + LUT 3D 12 bits) : **74/74 ok**.
 - **Réglages enregistrés** (`bench_save`) : **15/15 ok**.
 - **Changements en direct, chaque ligne lue est la bonne** (`bench_live` : netteté, modes console, zooms) : **18/18 ok**.
 - **Chaque ligne garde sa couleur jusqu'à la dernière colonne** (`test/level.py` : 16:9 et 1440p, scanlines, `ULTRA`, `SMOOTH`, `CRISP`) : **8/8 ok**.
