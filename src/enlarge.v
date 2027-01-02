@@ -117,6 +117,8 @@ module enlarge #(
     reg [5:0]  even_row, odd_row;
     reg [5:0]  even_out_row, odd_out_row;
     reg        upper_is_0, upper_is_m1, upper_is_last_m1;
+    reg        r_first, r_above, r_last_1, r_below;
+    reg [2:0]  fcy_line /* synthesis syn_preserve = 1 */;
     reg [2:0]  fcy_raw, fcy_out;
     reg        turn;
     reg        turn_row /* synthesis syn_preserve = 1 */;
@@ -130,7 +132,6 @@ module enlarge #(
     reg [2:0]  color_e  /* synthesis syn_preserve = 1 */;
     reg [2:0]  zoom_e   /* synthesis syn_preserve = 1 */;
     reg [2:0]  pat_e    /* synthesis syn_preserve = 1 */;
-    reg        sc_or_mk_r /* synthesis syn_preserve = 1 */;
     reg        color_on_r /* synthesis syn_preserve = 1 */;
     reg        pat_on_r   /* synthesis syn_preserve = 1 */;
     reg        wide_e   /* synthesis syn_preserve = 1 */;
@@ -165,6 +166,8 @@ module enlarge #(
     // Per-line scanline gain parameters (phase-locked to console row `place`)
     reg [7:0]  sc_dist, sc_prof, sc_dark_inv;
     reg [8:0]  g_dark, g_inv;
+    reg [5:0]  gain_wait;       // the gain of a line is used about 45 clocks after x: it changes 32 clocks after wr_fill
+    reg [8:0]  g_inv_q /* synthesis syn_preserve = 1 */;
 
     always @(posedge clk) begin
         now0     <= {pal, fast, interlaced, lower};
@@ -179,7 +182,6 @@ module enlarge #(
         tv_e       <= tv_range;
         bt709_e    <= bt709;
         pat_e      <= test_pat;
-        sc_or_mk_r  <= (scan_mode != 2'd0) || (mask_mode != 3'd0);
         color_on_r  <= color_prof != 3'd0;
         pat_on_r    <= test_pat != 3'd0;
         smooth_e    <= edge_mode == 2'd1;
@@ -263,11 +265,19 @@ module enlarge #(
         upper_is_last_m1 <= upper == (last_row - 10'd1);
         weight       <= above_all ? 5'd16 : below_all ? 5'd0 : !sharp ? share_smooth[14:10]
                       : share_sharp[20] ? 5'd0 : |share_sharp[19:14] ? 5'd16 : share_sharp[14:10];
-        ela_hi       <= field && deint_e && (weight > 5'd8);
-        ela_lo       <= field && deint_e && (weight <= 5'd8);
+        // What the columns on their way use changes at the start of the next line (wr_fill), when the last of them is through.
+        if (wr_fill) begin
+            ela_hi   <= field && deint_e && (weight > 5'd8);
+            ela_lo   <= field && deint_e && (weight <= 5'd8);
+            swap     <= upper_m40[0];
+            fcy_line <= fcy_out;
+            r_first  <= upper_is_0;
+            r_above  <= upper_is_m1;
+            r_last_1 <= upper_is_last_m1;
+            r_below  <= below_all;
+        end
         ela_on_r     <= field && deint_e;
         ela_on_2     <= field && deint_e;
-        swap         <= upper_m40[0];
         even_row     <= upper_m40[0] ? ((upper_m40 == 6'd39) ? 6'd0 : (upper_m40 + 6'd1)) : upper_m40;
         odd_row      <= upper_m40[0] ? upper_m40 : ((upper_m40 == 6'd39) ? 6'd0 : (upper_m40 + 6'd1));
         // Outer rows for 4-row RAISR read (upper-1 and upper+2 share parity with upper+1 and upper).
@@ -292,13 +302,15 @@ module enlarge #(
         sc_dist     <= place_in >= 8'd90 ? (place_in - 8'd90) : (8'd90 - place_in);
         sc_prof     <= scan_prof(sc_dist[6:2]);
         sc_dark_inv <= 8'd255 - sc_prof;
-        case (scan_e)
+        gain_wait <= wr_fill ? 6'd32 : gain_wait[5] ? gain_wait + 6'd1 : 6'd0;
+        if (&gain_wait) case (scan_e)
             2'd1:    g_dark <= 9'd256 - {3'd0, sc_dark_inv[7:2]};                                        // LOW  (25%)
             2'd2:    g_dark <= 9'd256 - {2'd0, sc_dark_inv[7:1]};                                        // MED  (50%)
             2'd3:    g_dark <= 9'd256 - ({2'd0, sc_dark_inv[7:1]} + {3'd0, sc_dark_inv[7:2]});           // HIGH (75%)
             default: g_dark <= 9'd256;
         endcase
-        g_inv <= 9'd256 - g_dark;
+        g_inv_q <= 9'd256 - g_dark;
+        g_inv   <= g_inv_q;
     end
 
     // ------------------------------------------------------------ which columns (4:3 and 16:9 widescreen)
@@ -467,13 +479,19 @@ module enlarge #(
     wire [13:0] odd_out_base  = row_base(odd_out_row[5:1]);
     wire        rd_en_e       = advance_e && shown_e;
     wire        rd_en_o       = advance_o && shown_e;
+    reg         rd_en_e_q, rd_en_o_q;       // the read command, one clock later: nothing stands before the 15 bank enables
+    reg  [13:0] rd_addr_e_q, rd_addr_o_q;
     wire        rd_en_e_mux   = rd_en_e || adv_out_e;
     wire        rd_en_o_mux   = rd_en_o || adv_out_o;
     wire [13:0] rd_addr_e_mux = rd_en_e ? rd_addr_e : rd_addr_eo_lat;
     wire [13:0] rd_addr_o_mux = rd_en_o ? rd_addr_o : rd_addr_oo_lat;
     wire [15:0] rd_data_e, rd_data_o;
-    line_buf even_buf (clk54, wr_en_e, wr_row_r, wr_col_r, wr_data_r, clk, rd_en_e_mux, rd_addr_e_mux[13:10], rd_addr_e_mux[9:0], rd_data_e);
-    line_buf odd_buf  (clk54, wr_en_o, wr_row_r, wr_col_r, wr_data_r, clk, rd_en_o_mux, rd_addr_o_mux[13:10], rd_addr_o_mux[9:0], rd_data_o);
+    always @(posedge clk) begin
+        rd_en_e_q   <= rd_en_e_mux;   rd_en_o_q   <= rd_en_o_mux;
+        rd_addr_e_q <= rd_addr_e_mux; rd_addr_o_q <= rd_addr_o_mux;
+    end
+    line_buf even_buf (clk54, wr_en_e, wr_row_r, wr_col_r, wr_data_r, clk, rd_en_e_q, rd_addr_e_q[13:10], rd_addr_e_q[9:0], rd_data_e);
+    line_buf odd_buf  (clk54, wr_en_o, wr_row_r, wr_col_r, wr_data_r, clk, rd_en_o_q, rd_addr_o_q[13:10], rd_addr_o_q[9:0], rd_data_o);
     wire [15:0] even2 = rd_data_e;
     wire [15:0] odd2  = rd_data_o;
     reg  [15:0] a3, b3;
@@ -484,8 +502,8 @@ module enlarge #(
     reg [7:0] l_w0, l_w1, l_w2, l_w3, l_w4;
     reg [7:0] ac_w0, ac_w1, ac_w2, bc_w0, bc_w1, bc_w2;
     reg       ela_first;
-    reg [18:0] advances /* synthesis syn_srlstyle = "registers" */;
-    wire       adv_ela = advances[4];
+    reg [21:0] advances /* synthesis syn_srlstyle = "registers" */;
+    wire       adv_ela = advances[5];
     reg        adv_yc /* synthesis syn_preserve = 1 */;
     reg        adv_fa /* synthesis syn_preserve = 1 */;
 
@@ -554,13 +572,22 @@ module enlarge #(
     wire [7:0] bm_a_sel   = pick_p1_b ? mp1_2a : bm_01;
     wire       bm_a_ok    = pick_p1_b ? mp1_ok_2a : bm01_ok_2a;
     // ELA stage 2c: parallel guard muxes + single 2:1 final pick (zero extra latency!)
-    reg [7:0] u2_2, l2_2, ac_2, bc_2, mid_y;
+    reg [7:0] u2_2, l2_2, mid_y;
+    reg [7:0] ac_2 /* synthesis syn_srlstyle = "registers" */;
+    reg [7:0] bc_2 /* synthesis syn_srlstyle = "registers" */;
     wire [7:0] bm_a_fin  /* synthesis syn_keep = 1 */ = bm_a_bad_2b  ? m0_2b : bm_a_2b;
     wire [7:0] base_y     = ela_hi ? mid_y : u2_2;
     wire [7:0] tgt_y      = ela_lo ? mid_y : l2_2;
     wire [4:0] w_sub      = weight - 5'd8;
     wire [4:0] wy_sel     = !ela_on_r ? weight : (weight <= 5'd8) ? {weight[3:0], 1'b0} : {w_sub[3:0], 1'b0};
 
+    reg [7:0] base_q, tgt_q;
+    reg [7:0] ac_q /* synthesis syn_srlstyle = "registers" */;
+    reg [7:0] bc_q /* synthesis syn_srlstyle = "registers" */;
+    reg [7:0] y_a7 /* synthesis syn_srlstyle = "registers" */;
+    reg [7:0] c_a7 /* synthesis syn_srlstyle = "registers" */;
+    reg signed [14:0] py7 /* synthesis syn_preserve = 1 */;
+    reg signed [14:0] pc7 /* synthesis syn_preserve = 1 */;
     reg [7:0] y_a4 /* synthesis syn_srlstyle = "registers" */;
     reg [7:0] y_a5 /* synthesis syn_srlstyle = "registers" */;
     reg [7:0] y_a6 /* synthesis syn_srlstyle = "registers" */;
@@ -571,8 +598,8 @@ module enlarge #(
     reg signed [5:0]  wy, wc;
     reg signed [14:0] py5, pc5, py6, pc6;
     reg [7:0]  y7, c7;
-    wire signed [14:0] ysum = $signed({3'b000, y_a6, 4'd8}) + py6;
-    wire signed [14:0] csum = $signed({3'b000, c_a6, 4'd8}) + pc6;
+    wire signed [14:0] ysum = $signed({3'b000, y_a7, 4'd8}) + py7;
+    wire signed [14:0] csum = $signed({3'b000, c_a7, 4'd8}) + pc7;
 
     wire [8:0] sm0  = {1'b0, u_w2} + {1'b0, l_w2} + 9'd1;
     wire [8:0] smm1 = {1'b0, u_w3} + {1'b0, l_w1} + 9'd1;
@@ -675,28 +702,31 @@ module enlarge #(
             mid_y <= bm_a_fin;
         end
 
-        // Vertical mixer (PREG+OREG py5->py6/pc5->pc6; reuses exact same DSPs — 0 extra DSPs & 0 extra latency!)
-        dy4   <= {1'b0, tgt_y} - {1'b0, base_y};
-        dc4   <= {1'b0, bc_2}  - {1'b0, ac_2};
-        wy    <= {1'b0, wy_sel}; wc <= {1'b0, weight};
-        y_a4  <= base_y; c_a4 <= ac_2;
+        // Vertical mixer (PREG+OREG py5->py6/pc5->pc6, then a flip-flop for the way from the DSP to the sum)
+        base_q <= base_y; tgt_q <= tgt_y; ac_q <= ac_2; bc_q <= bc_2;
+        dy4   <= {1'b0, tgt_q} - {1'b0, base_q};
+        dc4   <= {1'b0, bc_q}  - {1'b0, ac_q};
+        if (wr_fill) begin wy <= {1'b0, wy_sel}; wc <= {1'b0, weight}; end
+        y_a4  <= base_q; c_a4 <= ac_q;
         py5   <= dy4 * wy;
         pc5   <= dc4 * wc;
         y_a5  <= y_a4; c_a5 <= c_a4;
         py6   <= py5;
         pc6   <= pc5;
         y_a6  <= y_a5; c_a6 <= c_a5;
+        py7   <= py6;  pc7  <= pc6;
+        y_a7  <= y_a6; c_a7 <= c_a6;
         y7    <= ysum[11:4];
         c7    <= csum[11:4];
         // Clear any trailing active-edge pulse when blanking prefill starts (fixes 1440p/wide parity!).
         if (wr_fill) begin
-            advances <= 19'd0;
+            advances <= 22'd0;
             adv_yc   <= 1'b0;
             adv_fa   <= 1'b0;
         end else begin
-            advances <= {advances[17:0], advance_p};
-            adv_yc   <= advances[13];
-            adv_fa   <= advances[18];
+            advances <= {advances[20:0], advance_p};
+            adv_yc   <= advances[16];
+            adv_fa   <= advances[21];
         end
     end
 
@@ -866,43 +896,44 @@ module enlarge #(
     end
 
     // ------------------------------------------------------------ mix two columns + Wave III RAISR 3x luma
-    reg [4:0]  shares [0:19];
+    reg [4:0]  shares [0:22];
     reg [4:0]  share_out /* synthesis syn_preserve = 1 */;
     reg [2:0]  fcx_s0;
-    reg [2:0]  fcx_pipe [0:19] /* synthesis syn_srlstyle = "registers" */;
+    reg [2:0]  fcx_pipe [0:15] /* synthesis syn_srlstyle = "registers" */;
     reg [2:0]  fcx_out /* synthesis syn_preserve = 1 */;
     reg [23:0] full_a1 /* synthesis syn_srlstyle = "registers" */;
     reg [23:0] full_a2 /* synthesis syn_srlstyle = "registers" */;
     reg [23:0] full_a3 /* synthesis syn_srlstyle = "registers" */;
     reg [23:0] full_a4 /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] full_a5 /* synthesis syn_srlstyle = "registers" */;
     integer    i;
     always @* begin
         shares[0]   = share;
         fcx_pipe[0] = fcx_s0;
     end
     always @(posedge clk) begin
-        for (i = 0; i < 19; i = i + 1) begin
-            shares[i + 1]   <= shares[i];
-            fcx_pipe[i + 1] <= fcx_pipe[i];
-        end
-        share_out <= shares[19];
-        fcx_out   <= fcx_pipe[19];
+        for (i = 0; i < 22; i = i + 1) shares[i + 1]   <= shares[i];
+        for (i = 0; i < 15; i = i + 1) fcx_pipe[i + 1] <= fcx_pipe[i];
+        share_out <= shares[22];
+        fcx_out   <= fcx_pipe[15];
     end
-    always @(posedge clk) begin full_a1 <= full_a; full_a2 <= full_a1; full_a3 <= full_a2; full_a4 <= full_a3; end
+    always @(posedge clk) begin full_a1 <= full_a; full_a2 <= full_a1; full_a3 <= full_a2; full_a4 <= full_a3; full_a5 <= full_a4; end
     wire [23:0] mixed;
     genvar g;
     generate for (g = 0; g < 3; g = g + 1) begin : part_of
         reg signed [8:0]  d1, d2;
         reg signed [5:0]  w2;
         reg signed [14:0] p3, p4;
+        reg signed [14:0] p5 /* synthesis syn_preserve = 1 */;
         reg [7:0]         m4;
-        wire signed [14:0] sum = $signed({3'b000, full_a4[8*g +: 8], 4'd8}) + p4;
+        wire signed [14:0] sum = $signed({3'b000, full_a5[8*g +: 8], 4'd8}) + p5;
         always @(posedge clk) begin
             d1 <= {1'b0, full_b[8*g +: 8]} - {1'b0, full_a[8*g +: 8]};
             d2 <= d1;
             w2 <= {1'b0, share_out};
             p3 <= d2 * w2;
             p4 <= p3;
+            p5 <= p4;
             m4 <= sum[11:4];
         end
         assign mixed[8*g +: 8] = m4;
@@ -911,47 +942,39 @@ module enlarge #(
     // Wave II B1 RAISR 3x luma (3x pROM weight table + 6x 16-bit SDPB ring delays, 6.0 DSP MULT12X12)
     reg        raisr_en_r /* synthesis syn_preserve = 1 */;
     always @(posedge clk) raisr_en_r <= ultra_e && !ela_on_r;
-    wire [7:0] r_ym1_w = upper_is_m1 ? b3_d1 : upper_is_0 ? a3_d1 : b3_out;
-    wire [7:0] r_y0_w  = upper_is_m1 ? b3_d1 : a3_d1;
-    wire [7:0] r_y1_w  = (upper_is_m1 || below_all) ? (upper_is_m1 ? b3_d1 : a3_d1) : b3_d1;
-    wire [7:0] r_y2_w  = below_all ? a3_d1 : upper_is_last_m1 ? b3_d1 : a3_out;
-    wire [2:0] fcx_pre = fcx_pipe[19];
+    wire [7:0] r_ym1_w = r_above ? b3_d1 : r_first ? a3_d1 : b3_out;
+    wire [7:0] r_y0_w  = r_above ? b3_d1 : a3_d1;
+    wire [7:0] r_y1_w  = (r_below && !r_above) ? a3_d1 : b3_d1;
+    wire [7:0] r_y2_w  = r_below ? a3_d1 : r_last_1 ? b3_d1 : a3_out;
+    wire [2:0] fcx_pre = fcx_pipe[15];
     wire [7:0] raisr_y;
     raisr_3x u_raisr (
-        clk, raisr_en_r, wr_fill, advances[10], advances[13], advances[18], col_span_r,
-        r_ym1_w, r_y0_w, r_y1_w, r_y2_w, fcy_out, fcx_out, fcx_pre, raisr_y
+        clk, raisr_en_r, wr_fill, advances[6], advances[9], advances[14], col_span_r,
+        r_ym1_w, r_y0_w, r_y1_w, r_y2_w, fcy_line, fcx_out, fcx_pre, raisr_y
     );
 
-    reg [23:0] mix_s0  /* synthesis syn_srlstyle = "registers" */;
-    reg [23:0] mix_s1  /* synthesis syn_srlstyle = "registers" */;
-    reg [23:0] mix_s2  /* synthesis syn_srlstyle = "registers" */;
-    reg [23:0] mix_s3  /* synthesis syn_srlstyle = "registers" */;
-    reg [23:0] mix_s4  /* synthesis syn_srlstyle = "registers" */;
-    reg [23:0] mix_s5  /* synthesis syn_srlstyle = "registers" */;
-    reg [23:0] mix_s6  /* synthesis syn_srlstyle = "registers" */;
-    reg [23:0] mix_s7  /* synthesis syn_srlstyle = "registers" */;
-    reg [23:0] mix_s8  /* synthesis syn_srlstyle = "registers" */;
-    reg [23:0] mix_s9  /* synthesis syn_srlstyle = "registers" */;
-    reg [23:0] mix_s10 /* synthesis syn_srlstyle = "registers" */;
-    reg [23:0] mix_s11 /* synthesis syn_srlstyle = "registers" */;
-    reg [23:0] mix_s12 /* synthesis syn_srlstyle = "registers" */;
-    reg [23:0] mix_s13 /* synthesis syn_srlstyle = "registers" */;
-    reg [23:0] mix_s14 /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] mix_s0 /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] mix_s1 /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] mix_s2 /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] mix_s3 /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] mix_s4 /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] mix_s5 /* synthesis syn_srlstyle = "registers" */;
+    reg [23:0] mix_s6 /* synthesis syn_srlstyle = "registers" */;
+    wire [23:0] mixed_fin = raisr_en_r ? {raisr_y, mix_s6[15:0]} : mix_s6;
     always @(posedge clk) begin
-        mix_s0  <= mixed;
-        mix_s1  <= mix_s0;  mix_s2  <= mix_s1;
-        mix_s3  <= mix_s2;
-        mix_s4  <= mix_s3;  mix_s5  <= mix_s4;  mix_s6  <= mix_s5;
-        mix_s7  <= mix_s6;  mix_s8  <= mix_s7;  mix_s9  <= mix_s8;
-        mix_s10 <= mix_s9;  mix_s11 <= mix_s10; mix_s12 <= mix_s11;
-        mix_s13 <= mix_s12; mix_s14 <= mix_s13;
+        mix_s0 <= mixed;
+        mix_s1 <= mix_s0;  mix_s2 <= mix_s1;  mix_s3 <= mix_s2;
+        mix_s4 <= mix_s3;  mix_s5 <= mix_s4;  mix_s6 <= mix_s5;
     end
-    wire [23:0] mixed_fin = raisr_en_r ? {raisr_y, mix_s14[15:0]} : mix_s14;
 
     // ------------------------------------------------------------ 9-bit BT.601 / BT.709 matrix (Full / TV Limited)
     reg signed [8:0]  y8 /* synthesis syn_preserve = 1 */;
     reg signed [8:0]  cb8, cr8;
     reg signed [20:0] yy9, rr9, gr9, gb9, bb9, yy10, rr10, g10, bb10, r11, g11, b11;
+    reg signed [20:0] yy11 /* synthesis syn_srlstyle = "registers" */;
+    reg signed [20:0] rr11 /* synthesis syn_srlstyle = "registers" */;
+    reg signed [20:0] gg11 /* synthesis syn_srlstyle = "registers" */;
+    reg signed [20:0] bb11 /* synthesis syn_srlstyle = "registers" */;
     function [7:0] clip_rgb(input signed [20:0] v, input lim);
         reg signed [11:0] q;
         begin
@@ -964,41 +987,46 @@ module enlarge #(
     endfunction
     reg [7:0] r12, g12, b12;
     reg [7:0] luma12 /* synthesis syn_preserve = 1 */;
-    reg [7:0] luma13, luma14;
+    reg [7:0] luma13 /* synthesis syn_srlstyle = "registers" */;
+    reg [7:0] luma14 /* synthesis syn_srlstyle = "registers" */;
+    reg [7:0] r12b /* synthesis syn_srlstyle = "registers" */;
     reg [7:0] r13 /* synthesis syn_srlstyle = "registers" */;
+    reg [7:0] g12b /* synthesis syn_srlstyle = "registers" */;
     reg [7:0] g13 /* synthesis syn_srlstyle = "registers" */;
+    reg [7:0] b12b /* synthesis syn_srlstyle = "registers" */;
     reg [7:0] b13 /* synthesis syn_srlstyle = "registers" */;
     reg [7:0] r14 /* synthesis syn_srlstyle = "registers" */;
     reg [7:0] g14 /* synthesis syn_srlstyle = "registers" */;
     reg [7:0] b14 /* synthesis syn_srlstyle = "registers" */;
     reg [7:0] r14b /* synthesis syn_srlstyle = "registers" */;
+    reg [7:0] r14c /* synthesis syn_srlstyle = "registers" */;
     reg [7:0] g14b /* synthesis syn_srlstyle = "registers" */;
+    reg [7:0] g14c /* synthesis syn_srlstyle = "registers" */;
     reg [7:0] b14b /* synthesis syn_srlstyle = "registers" */;
+    reg [7:0] b14c /* synthesis syn_srlstyle = "registers" */;
     reg [16:0] bloom_p13, bloom_q14;
     reg [8:0] g_scan14 /* synthesis syn_preserve = 1 */;
     reg [6:0] bloom_hi14 /* synthesis syn_preserve = 1 */;
     reg [7:0] r15  /* synthesis syn_srlstyle = "registers" */;
     reg [7:0] g15  /* synthesis syn_srlstyle = "registers" */;
     reg [7:0] b15  /* synthesis syn_srlstyle = "registers" */;
-    reg [7:0] r15b /* synthesis syn_srlstyle = "registers" */;
-    reg [7:0] g15b /* synthesis syn_srlstyle = "registers" */;
-    reg [7:0] b15b /* synthesis syn_srlstyle = "registers" */;
-    reg [7:0] r16b /* synthesis syn_srlstyle = "registers" */;
-    reg [7:0] g16b /* synthesis syn_srlstyle = "registers" */;
-    reg [7:0] b16b /* synthesis syn_srlstyle = "registers" */;
     reg [8:0] g_eff15_r /* synthesis syn_preserve = 1 */;
     reg [8:0] g_eff15_g /* synthesis syn_preserve = 1 */;
     reg [8:0] g_eff15_b /* synthesis syn_preserve = 1 */;
     reg [16:0] r_sc_p, g_sc_p, b_sc_p;
     reg [16:0] r_sc_q, g_sc_q, b_sc_q;
+    reg [16:0] r_sc_f /* synthesis syn_preserve = 1 */;
+    reg [16:0] g_sc_f /* synthesis syn_preserve = 1 */;
+    reg [16:0] b_sc_f /* synthesis syn_preserve = 1 */;
     reg signed [10:0] c_yy, c_rr, c_gr, c_gb;
     reg signed [11:0] c_bb;
     wire [9:0]  g_sum13 = {1'b0, g_dark} + {2'b00, bloom_q14[16:9]};
     // 0-DSP CRT phosphor mask / LCD grid coordinate delay (RAM16 SRL + registered output FF)
     // In flip-flops: its block RAM is worth more to the 15-bit x 65 line-up delay of hdmi_tx.
-    reg [6:0] mask_pipe [0:PICTURE_DELAY-23] /* synthesis syn_srlstyle = "registers" */;
+    reg [6:0] mask_pipe [0:PICTURE_DELAY-25] /* synthesis syn_srlstyle = "registers" */;
     reg [6:0] mask_tok_r /* synthesis syn_preserve = 1 */;
-    reg [2:0] mask_hit14;
+    reg [2:0] mask_hit14, mask_hit15;
+    reg [8:0] g_dim15, g_scan15;
     wire       slot_bar = (mask_tok_r[1] ? (mask_tok_r[3:2] == 2'd1) : (mask_tok_r[3:2] == 2'd3));
     wire [9:0] g_dim_raw = {1'b0, g_scan14} >> 1;
     wire [9:0] g_dim_sum = g_dim_raw + {3'b000, bloom_hi14};
@@ -1160,18 +1188,18 @@ module enlarge #(
     wire [7:0] r12_w = clip_rgb(r11, 1'b0);
     wire [7:0] g12_w = clip_rgb(g11, 1'b0);
     wire [7:0] b12_w = clip_rgb(b11, 1'b0);
-    wire [9:0] lm_a = {2'd0, r12_w};
-    wire [9:0] lm_b = {1'd0, g12_w, 1'b0};
-    wire [9:0] lm_c = {2'd0, b12_w};
+    wire [9:0] lm_a = {2'd0, r12};
+    wire [9:0] lm_b = {1'd0, g12, 1'b0};
+    wire [9:0] lm_c = {2'd0, b12};
     wire [9:0] lm_s = lm_a ^ lm_b ^ lm_c;
     wire [9:0] lm_k = ((lm_a & lm_b) | (lm_b & lm_c) | (lm_a & lm_c)) << 1;
     wire [9:0] luma12_w = lm_s + lm_k;
-    wire [12:0] r_sc12_w = (r_sc_q + 17'd8) >> 4;
-    wire [12:0] g_sc12_w = (g_sc_q + 17'd8) >> 4;
-    wire [12:0] b_sc12_w = (b_sc_q + 17'd8) >> 4;
-    wire [16:0] r_sc8_w  = (r_sc_q + 17'd128) >> 8;
-    wire [16:0] g_sc8_w  = (g_sc_q + 17'd128) >> 8;
-    wire [16:0] b_sc8_w  = (b_sc_q + 17'd128) >> 8;
+    wire [12:0] r_sc12_w = (r_sc_f + 17'd8) >> 4;
+    wire [12:0] g_sc12_w = (g_sc_f + 17'd8) >> 4;
+    wire [12:0] b_sc12_w = (b_sc_f + 17'd8) >> 4;
+    wire [16:0] r_sc8_w  = (r_sc_f + 17'd128) >> 8;
+    wire [16:0] g_sc8_w  = (g_sc_f + 17'd128) >> 8;
+    wire [16:0] b_sc8_w  = (b_sc_f + 17'd128) >> 8;
 
     always @(posedge clk) begin
         v_pluge_end    <= v_act_e - 11'd120;
@@ -1198,22 +1226,23 @@ module enlarge #(
         rr10 <= rr9;
         g10  <= gr9 + gb9;
         bb10 <= bb9;
-        r11  <= yy10 + rr10;
-        g11  <= yy10 - g10;
-        b11  <= yy10 + bb10;
+        yy11 <= yy10; rr11 <= rr10; gg11 <= g10; bb11 <= bb10;
+        r11  <= yy11 + rr11;
+        g11  <= yy11 - gg11;
+        b11  <= yy11 + bb11;
         r12    <= r12_w;
         g12    <= g12_w;
         b12    <= b12_w;
+        r12b   <= r12; g12b <= g12; b12b <= b12;
         luma12 <= luma12_w[9:2];
 
         // Scanline & CRT phosphor mask pipeline (exact alignment with r_sc_q -> pre_r)
-        r13  <= r12; g13  <= g12; b13  <= b12;
+        r13  <= r12b;  g13  <= g12b;  b13  <= b12b;
         r14  <= r13;   g14  <= g13;   b14  <= b13;
         r14b <= r14;   g14b <= g14;   b14b <= b14;
-        r15  <= r14b;  g15  <= g14b;  b15  <= b14b;
-        r15b <= r15;   g15b <= g15;   b15b <= b15;
-        r16b <= r15b;  g16b <= g15b;  b16b <= b15b;
-        if (sc_or_mk_r) begin
+        r14c <= r14b;  g14c <= g14b;  b14c <= b14b;
+        r15  <= r14c;  g15  <= g14c;  b15  <= b14c;
+        begin // no scanlines and no mask: the gain is 256 and the picture goes through unchanged
             bloom_p13  <= g_inv * {1'b0, luma12};
             bloom_q14  <= bloom_p13;
             luma13     <= luma12;
@@ -1221,6 +1250,7 @@ module enlarge #(
             g_scan14   <= (scan_e == 2'd0) ? 9'd256 : (g_sum13 >= 10'd256 ? 9'd256 : g_sum13[8:0]);
             // Decouple CRT mask bloom from g_inv so bright peaks keep subtle lift even when scan_e == 0.
             bloom_hi14 <= {2'b00, luma14[7:3]};
+            g_dim15 <= g_dim_c; g_scan15 <= g_scan14; mask_hit15 <= mask_hit14;
             case (mask_e)
                 3'd1:    mask_hit14 <= mask_tok_r[0] ? 3'b010 : 3'b101;                                          // GRILLE 2px MG
                 3'd2:    mask_hit14 <= slot_bar ? 3'b000 : ((mask_tok_r[0] ^ mask_tok_r[3]) ? 3'b010 : 3'b101);  // SLOT
@@ -1229,18 +1259,21 @@ module enlarge #(
                 3'd5:    mask_hit14 <= mask_tok_r[6] ? 3'b000 : 3'b111;                                          // LCD GRID
                 default: mask_hit14 <= 3'b111;
             endcase
-            g_eff15_r <= (mask_e == 3'd0 || mask_hit14[2]) ? g_scan14 : g_dim_c;
-            g_eff15_g <= (mask_e == 3'd0 || mask_hit14[1]) ? g_scan14 : g_dim_c;
-            g_eff15_b <= (mask_e == 3'd0 || mask_hit14[0]) ? g_scan14 : g_dim_c;
+            g_eff15_r <= (mask_e == 3'd0 || mask_hit15[2]) ? g_scan15 : g_dim15;
+            g_eff15_g <= (mask_e == 3'd0 || mask_hit15[1]) ? g_scan15 : g_dim15;
+            g_eff15_b <= (mask_e == 3'd0 || mask_hit15[0]) ? g_scan15 : g_dim15;
             r_sc_p    <= r15 * g_eff15_r;
             g_sc_p    <= g15 * g_eff15_g;
             b_sc_p    <= b15 * g_eff15_b;
             r_sc_q    <= r_sc_p;
+            r_sc_f    <= r_sc_q;
             g_sc_q    <= g_sc_p;
+            g_sc_f    <= g_sc_q;
             b_sc_q    <= b_sc_p;
+            b_sc_f    <= b_sc_q;
             mask_pipe[0] <= {lcd_bar, x_mod3, y_turn[1:0], x_turn[1:0]};
-            for (p = 0; p < PICTURE_DELAY - 23; p = p + 1) mask_pipe[p + 1] <= mask_pipe[p];
-            mask_tok_r   <= mask_pipe[PICTURE_DELAY - 23];
+            for (p = 0; p < PICTURE_DELAY - 25; p = p + 1) mask_pipe[p + 1] <= mask_pipe[p];
+            mask_tok_r   <= mask_pipe[PICTURE_DELAY - 25];
         end
 
         if (pat_on_r) begin
@@ -1261,12 +1294,12 @@ module enlarge #(
             pat_rgb_r   <= pat_rgb;
         end
         // 12-bit Q8.4 feed + 10-clk 3D tetrahedral LUT + TPDF 12->8 dither + post-LUT TV clamp
-        pre_r     <= sc_or_mk_r ? r_sc8_w[7:0]   : r16b;
-        pre_g     <= sc_or_mk_r ? g_sc8_w[7:0]   : g16b;
-        pre_b     <= sc_or_mk_r ? b_sc8_w[7:0]   : b16b;
-        pre12_r   <= sc_or_mk_r ? r_sc12_w[11:0] : {r16b, 4'd0};
-        pre12_g   <= sc_or_mk_r ? g_sc12_w[11:0] : {g16b, 4'd0};
-        pre12_b   <= sc_or_mk_r ? b_sc12_w[11:0] : {b16b, 4'd0};
+        pre_r     <= r_sc8_w[7:0];
+        pre_g     <= g_sc8_w[7:0];
+        pre_b     <= b_sc8_w[7:0];
+        pre12_r   <= r_sc12_w[11:0];
+        pre12_g   <= g_sc12_w[11:0];
+        pre12_b   <= b_sc12_w[11:0];
         pre12_pipe[0] <= {pre12_r, pre12_g, pre12_b};
         for (p = 0; p < 8; p = p + 1) pre12_pipe[p + 1] <= pre12_pipe[p];
         pre12_out <= pre12_pipe[8];

@@ -16,9 +16,9 @@ module raisr_3x (
     input  wire       clk,
     input  wire       enable,           // unused internally (muxed in enlarge.v)
     input  wire       wr_fill,
-    input  wire       adv_r0,           // advances[10]: 5 clocks after the 4-row Y samples
-    input  wire       adv_yc,           // advances[13] unregistered
-    input  wire       adv_fa,           // advances[18] unregistered
+    input  wire       adv_r0,           // advances[5]: 4-row Y samples arrive aligned
+    input  wire       adv_yc,           // advances[8] unregistered
+    input  wire       adv_fa,           // advances[13] unregistered
     input  wire [9:0] col_span,         // col_end - col_start
     input  wire [7:0] y_m1,
     input  wire [7:0] y_0,
@@ -88,19 +88,7 @@ module raisr_3x (
     reg        first_r0, in_col_last, in_col_done;
     reg [9:0]  in_col_cnt;
 
-    // The samples wait 5 clocks here, before the window: the same wait behind it would also need the gradients' bits.
-    reg [31:0] in_d1 /* synthesis syn_srlstyle = "registers" */;
-    reg [31:0] in_d2 /* synthesis syn_srlstyle = "registers" */;
-    reg [31:0] in_d3 /* synthesis syn_srlstyle = "registers" */;
-    reg [31:0] in_d4 /* synthesis syn_srlstyle = "registers" */;
-    reg [31:0] cur_in /* synthesis syn_srlstyle = "registers" */;
-    always @(posedge clk) begin
-        in_d1  <= {y_m1, y_0, y_1, y_2};
-        in_d2  <= in_d1;
-        in_d3  <= in_d2;
-        in_d4  <= in_d3;
-        cur_in <= in_d4;
-    end
+    wire [31:0] cur_in = {y_m1, y_0, y_1, y_2};
     always @(posedge clk) begin
         if (wr_fill) begin
             first_r0    <= 1'b1;
