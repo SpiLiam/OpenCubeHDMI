@@ -146,6 +146,8 @@ module enlarge #(
     reg        ultra_e  /* synthesis syn_preserve = 1 */;
     reg        dither_on_r /* synthesis syn_preserve = 1 */;
     reg [1:0]  res_e    /* synthesis syn_preserve = 1 */;
+    // Decoded at the same clock edge as zoom_e and res_e: equal to (zoom_e == 1 && res_e == 1) and (zoom_e == 4).
+    reg        int1080_e /* synthesis syn_preserve = 1 */;
     reg [11:0] h_act_e  /* synthesis syn_preserve = 1 */;
     reg [10:0] v_tot_e  /* synthesis syn_preserve = 1 */;
     reg [10:0] v_tot_m1 /* synthesis syn_preserve = 1 */;
@@ -185,13 +187,14 @@ module enlarge #(
         ultra_e     <= edge_mode == 2'd3;
         dither_on_r <= (color_prof != 3'd0) || (scan_mode != 2'd0) || (mask_mode != 3'd0);     // without these: 8 exact bits
         res_e    <= resolution;
+        int1080_e <= zoom_mode == 3'd1 && resolution == 2'd1;
         h_act_e  <= h_active;
         v_tot_e  <= v_total;
         v_tot_m1 <= v_tot_e - 11'd1;
         v_act_e  <= resolution == 2'd0 ? 11'd720 : resolution == 2'd2 ? 11'd1440 : 11'd1080;
         shown_e  <= shown;
         // INT: two lines a row. Larger would need more rows than the 40 in memory: the console sends them too fast.
-        if (zoom_e == 3'd1 && res_e == 2'd1 && !held[3]) begin
+        if (int1080_e && !held[3]) begin
             v_win_top <= 11'd60; v_win_bot <= 11'd1020;
         end else begin
             v_win_top <= 11'd0; v_win_bot <= v_act_e;
@@ -201,7 +204,7 @@ module enlarge #(
         active_row_e  <= ((y_turn >= v_win_top) && (y_turn < v_win_bot)) || (y_turn == v_win_top_m1);
         step_half_m90 <= $signed({3'd0, step[7:1]}) - 10'sd90;
         if (settle) held <= now;
-        if (zoom_e == 3'd1 && res_e == 2'd1 && !held[3]) begin
+        if (int1080_e && !held[3]) begin
             {step, share_step} <= held[2] ? {8'd90, 10'd182} : {8'd45, 10'd364};
         end else case ({res_e, held[3:2]})
             4'b0000: {step, share_step} <= {8'd60,  10'd273};
@@ -512,24 +515,24 @@ module enlarge #(
     endfunction
 
     // ELA stage 1a: individual diffs & midpoints
-    reg [7:0] d_c0, d_m1c, d_p1c, d_m2c, d_p2c;
-    reg [6:0] h_m1a, h_m1b, h_p1a, h_p1b, h_m2a, h_p2a;
-    reg [7:0] m0_1a, mm1_1a, mp1_1a, mm2_1a, mp2_1a;
+    reg [7:0] d_c0, d_m1c, d_p1c;
+    reg [6:0] h_m1a, h_m1b, h_p1a, h_p1b;
+    reg [7:0] m0_1a, mm1_1a, mp1_1a;
     reg [7:0] u2_1a /* synthesis syn_srlstyle = "registers" */;
     reg [7:0] l2_1a /* synthesis syn_srlstyle = "registers" */;
     reg [7:0] ac_1a /* synthesis syn_srlstyle = "registers" */;
     reg [7:0] bc_1a /* synthesis syn_srlstyle = "registers" */;
     // ELA stage 1b: 10-bit windowed Y-SADs + min/max
-    reg [9:0] sad0_1b, sadm1_1b, sadp1_1b, sadm2_1b, sadp2_1b;
-    reg [7:0] m0_1b, mm1_1b, mp1_1b, mm2_1b, mp2_1b;
+    reg [9:0] sad0_1b, sadm1_1b, sadp1_1b;
+    reg [7:0] m0_1b, mm1_1b, mp1_1b;
     reg [7:0] d_min_1b, d_max_1b, abs_c_1b;
     reg [7:0] u2_1b /* synthesis syn_srlstyle = "registers" */;
     reg [7:0] l2_1b /* synthesis syn_srlstyle = "registers" */;
     reg [7:0] ac_1b /* synthesis syn_srlstyle = "registers" */;
     reg [7:0] bc_1b /* synthesis syn_srlstyle = "registers" */;
     // ELA stage 2a: parallel 2-way compares + 8-bit guard bounds + 1-bit abs_c_le24
-    reg [9:0] bs_01, bs_22, sadp1_2a;
-    reg [7:0] bm_01, bm_22, mp1_2a, m0_2a;
+    reg [9:0] bs_01, sadp1_2a;
+    reg [7:0] bm_01, mp1_2a, m0_2a;
     reg [7:0] u2_2a /* synthesis syn_srlstyle = "registers" */;
     reg [7:0] l2_2a /* synthesis syn_srlstyle = "registers" */;
     reg [7:0] ac_2a /* synthesis syn_srlstyle = "registers" */;
@@ -538,25 +541,21 @@ module enlarge #(
     reg [7:0] guard_lo_2a, guard_hi_2a;
     // ELA stage 2b: single compare (sadp1 vs bs_01) + 1-bit guard flags (mux deferred to 2c)
     reg [9:0] bs_a_2b   /* synthesis syn_preserve = 1 */;
-    reg [9:0] bs_22_2b  /* synthesis syn_preserve = 1 */;
-    reg [7:0] bm_a_2b, bm_22_2b, m0_2b;
-    reg       bm_a_bad_2b, bm_22_bad_2b;
+    reg [7:0] bm_a_2b, m0_2b;
+    reg       bm_a_bad_2b;
     reg [7:0] u2_2b /* synthesis syn_srlstyle = "registers" */;
     reg [7:0] l2_2b /* synthesis syn_srlstyle = "registers" */;
     reg [7:0] ac_2b /* synthesis syn_srlstyle = "registers" */;
     reg [7:0] bc_2b /* synthesis syn_srlstyle = "registers" */;
     wire      mp1_ok_2a   = (mp1_2a >= guard_lo_2a) && (mp1_2a <= guard_hi_2a);
     wire      bm01_ok_2a  = (bm_01  >= guard_lo_2a) && (bm_01  <= guard_hi_2a);
-    wire      bm22_ok_2a  = (bm_22  >= guard_lo_2a) && (bm_22  <= guard_hi_2a);
     wire      pick_p1_a   = sadp1_2a < bs_01;
     wire      pick_p1_b   /* synthesis syn_keep = 1 */ = sadp1_2a < bs_01;
     wire [7:0] bm_a_sel   = pick_p1_b ? mp1_2a : bm_01;
     wire       bm_a_ok    = pick_p1_b ? mp1_ok_2a : bm01_ok_2a;
     // ELA stage 2c: parallel guard muxes + single 2:1 final pick (zero extra latency!)
     reg [7:0] u2_2, l2_2, ac_2, bc_2, mid_y;
-    wire       pick_22    = bs_22_2b < bs_a_2b;
     wire [7:0] bm_a_fin  /* synthesis syn_keep = 1 */ = bm_a_bad_2b  ? m0_2b : bm_a_2b;
-    wire [7:0] bm_22_fin /* synthesis syn_keep = 1 */ = bm_22_bad_2b ? m0_2b : bm_22_2b;
     wire [7:0] base_y     = ela_hi ? mid_y : u2_2;
     wire [7:0] tgt_y      = ela_lo ? mid_y : l2_2;
     wire [4:0] w_sub      = weight - 5'd8;
@@ -578,8 +577,6 @@ module enlarge #(
     wire [8:0] sm0  = {1'b0, u_w2} + {1'b0, l_w2} + 9'd1;
     wire [8:0] smm1 = {1'b0, u_w3} + {1'b0, l_w1} + 9'd1;
     wire [8:0] smp1 = {1'b0, u_w1} + {1'b0, l_w3} + 9'd1;
-    wire [8:0] smm2 = {1'b0, u_w4} + {1'b0, l_w0} + 9'd1;
-    wire [8:0] smp2 = {1'b0, u_w0} + {1'b0, l_w4} + 9'd1;
 
     always @(posedge clk) begin
         col_e_719 <= column_e == col_end;
@@ -647,28 +644,21 @@ module enlarge #(
             d_c0   <= adiff(u_w2, l_w2);
             d_m1c  <= adiff(u_w3, l_w1); h_m1a <= hdiff(u_w2, l_w0); h_m1b <= hdiff(u_w4, l_w2);
             d_p1c  <= adiff(u_w1, l_w3); h_p1a <= hdiff(u_w0, l_w2); h_p1b <= hdiff(u_w2, l_w4);
-            d_m2c  <= adiff(u_w4, l_w0); h_m2a <= hdiff(u_w3, l_w1);
-            d_p2c  <= adiff(u_w0, l_w4); h_p2a <= hdiff(u_w1, l_w3);
             m0_1a  <= sm0[8:1];  mm1_1a <= smm1[8:1]; mp1_1a <= smp1[8:1];
-            mm2_1a <= smm2[8:1]; mp2_1a <= smp2[8:1];
 
             // ELA stage 1b: 10-bit SAD sums (3:2 CSA) & min/max
             sad0_1b  <= {2'b00, d_c0};
             sadm1_1b <= sad_csa(d_m1c, h_m1a, h_m1b, 10'd16);
             sadp1_1b <= sad_csa(d_p1c, h_p1a, h_p1b, 10'd16);
-            sadm2_1b <= {2'b00, d_m2c} + {3'b000, h_m2a} + 10'd40;
-            sadp2_1b <= {2'b00, d_p2c} + {3'b000, h_p2a} + 10'd40;
             d_min_1b <= u2_1a <= l2_1a ? u2_1a : l2_1a;
             d_max_1b <= u2_1a >= l2_1a ? u2_1a : l2_1a;
-            m0_1b    <= m0_1a; mm1_1b <= mm1_1a; mp1_1b <= mp1_1a; mm2_1b <= mm2_1a; mp2_1b <= mp2_1a;
+            m0_1b    <= m0_1a; mm1_1b <= mm1_1a; mp1_1b <= mp1_1a;
             abs_c_1b <= d_c0;
         end
         if (ela_on_2) begin
             // ELA stage 2a: parallel 2-way compares + guard bounds
             bs_01       <= (sadm1_1b < sad0_1b)  ? sadm1_1b : sad0_1b;
             bm_01       <= (sadm1_1b < sad0_1b)  ? mm1_1b   : m0_1b;
-            bs_22       <= (sadp2_1b < sadm2_1b) ? sadp2_1b : sadm2_1b;
-            bm_22       <= (sadp2_1b < sadm2_1b) ? mp2_1b   : mm2_1b;
             sadp1_2a      <= sadp1_1b; mp1_2a <= mp1_1b;
             guard_lo_2a   <= d_min_1b > 8'd8   ? (d_min_1b - 8'd8) : 8'd0;
             guard_hi_2a   <= d_max_1b < 8'd247 ? (d_max_1b + 8'd8) : 8'd255;
@@ -677,15 +667,12 @@ module enlarge #(
 
             // ELA stage 2b: single compare + 1-bit guard flags
             bs_a_2b      <= pick_p1_a ? sadp1_2a : bs_01;
-            bs_22_2b     <= bs_22;
             bm_a_2b      <= bm_a_sel;
-            bm_22_2b     <= bm_22;
             m0_2b        <= m0_2a;
             bm_a_bad_2b  <= abs_c_le24_2a && !bm_a_ok;
-            bm_22_bad_2b <= abs_c_le24_2a && !bm22_ok_2a;
 
             // ELA stage 2c: single 2:1 pick of pre-resolved guard muxes
-            mid_y <= pick_22 ? bm_22_fin : bm_a_fin;
+            mid_y <= bm_a_fin;
         end
 
         // Vertical mixer (PREG+OREG py5->py6/pc5->pc6; reuses exact same DSPs — 0 extra DSPs & 0 extra latency!)
