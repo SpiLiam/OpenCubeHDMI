@@ -13,7 +13,8 @@
 // The 720 points and the rows that count are found from the syncs, not from the blanking, because games blank more or
 // less of the picture. Their places come from the timing tables of libogc2.
 module cube_port #(
-    parameter NEG_EDGE = 0              // 1 to capture DOL-001 54 MHz video on negedge clk54
+    parameter NEG_EDGE = 1              // the console changes its wires around the rising edge of its clock (GCVideo
+                                        // takes them on the falling one, stable 5 ns before and 7 ns after): 0 for tests only
 ) (
     input  wire        clk54,
     input  wire [7:0]  data,
@@ -35,12 +36,15 @@ module cube_port #(
 );
     initial begin started = 0; mode_tog = 0; short_240p = 0; end
 
-    reg [7:0] d0 /* synthesis syn_useioff = 1 */;
-    reg       s0 /* synthesis syn_useioff = 1 */;
+    reg [7:0] d0;
+    reg       s0;
     reg       s1;
     generate
         if (NEG_EDGE) begin : g_neg
-            always @(negedge clk54) begin d0 <= data; s0 <= csel; end
+            reg [7:0] data_in /* synthesis syn_useioff = 1 */;
+            reg       csel_in /* synthesis syn_useioff = 1 */;
+            always @(negedge clk54) begin data_in <= data; csel_in <= csel; end
+            always @(posedge clk54) begin d0 <= data_in; s0 <= csel_in; end
         end else begin : g_pos
             always @(posedge clk54) begin d0 <= data; s0 <= csel; end
         end
