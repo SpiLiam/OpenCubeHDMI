@@ -32,7 +32,7 @@ Accessibles depuis **OSD Page 2 `[2/2]` → `PRESET`** (touches **`L` / `R` / `Z
 | `3` / `q3` | `< CRT PVM>` | `CRISP` | `MED` | `GRILLE` | `CRT 2.4` | `FIT` | Moniteur pro Trinitron/PVM (scanlines bloom + grille verticale RGB) |
 | `4` / `q4` | `< CRT TV >` | `SMOOTH` | `LOW` | `SLOT` | `WARM D55` | `FIT` | Téléviseur cathodique de salon chaleureux (masque slot décalé) |
 | `5` / `q5` | `< CRT BVM>` | `SHARP` | `HIGH` | `RGB 3PX` | `CRT 2.4` | `FIT` | Moniteur broadcast BVM très défini (triades RVB nettes) |
-| `6` / `q6` | `< GBP LCD>` | `SHARP` | `OFF` | `LCD GRD` | `GBA/GBP` | `GBP` | Game Boy Player (grille LCD + profil couleur portable) |
+| `6` / `q6` | `< GBP LCD>` | `SHARP` | `OFF` | `LCD GRD` | `GBA/GBP` | `INT` | Game Boy Player (grille LCD + profil couleur portable) |
 | `7` / `q7` | `<HD RAISR>` | `ULTRA` (RAISR) | `OFF` | `OFF` | `OFF` | `FIT` | RAISR 16-tap D4 Vague III avec **couleurs neutres** (`color_prof = 0`) |
 
 ## Comparaison côte à côte — *Mario Kart: Double Dash!!* (gameplay pur)

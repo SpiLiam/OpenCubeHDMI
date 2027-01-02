@@ -348,12 +348,14 @@ module cube #(
     wire        tx_sound_on = sound_on && (hdmi_c != 2'd2);
     wire        tx_allm     = (hdmi_c == 2'd1);
     // The screen is told to show nothing for a change of resolution: 3 pictures, as the packet leaves once a picture
-    reg  [23:0] mute_left = 24'd0;
-    wire        tx_avmute = mute_left[23];
-    always @(posedge clk)
-        if (reset)               mute_left <= 24'd0;
-        else if (res_chg_d != 0) mute_left <= 24'hFFFFFF;
-        else if (mute_left[23])  mute_left <= mute_left - 24'd1;
+    reg  [1:0]  mute_left = 2'd0;       // in pictures
+    reg         tx_avmute = 1'b0;
+    always @(posedge clk) begin
+        tx_avmute <= mute_left != 2'd0;
+        if (reset)                                   mute_left <= 2'd0;
+        else if (res_restart)                        mute_left <= 2'd3;
+        else if (settle_match && mute_left != 2'd0)  mute_left <= mute_left - 2'd1;
+    end
     cube_sound sound (
         clk, reset, res_in, half, aud_mute, i2s_c, again_c, aroute_c,
         bit_clock, side, bit_in,

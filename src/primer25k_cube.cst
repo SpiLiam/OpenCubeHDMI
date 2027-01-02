@@ -1,0 +1,62 @@
+// SPDX-FileCopyrightText: 2026 SpiLiam
+// SPDX-License-Identifier: CERN-OHL-S-2.0
+// Source: https://github.com/SpiLiam/OpenCubeHDMI
+// The pins for a Tang Primer 25K on its dock wired to a console. cube_room.cst is only for measuring: with it the tool puts
+// most wires wherever it likes, outputs included. NEVER TRIED ON A REAL CONSOLE. Pin 5 of the console's port is +12 V.
+// J4, J5, J6 count as on the dock's schematic (1, 2 = 3.3 V; 3, 4 = ground), not as Digilent does: check with a meter.
+IO_LOC "clk54" C11;   // J4-5, GCLKT_13; console digital port pin 2
+IO_PORT "clk54" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC "data[0]" L5;   // J5-5; console pin 7
+IO_PORT "data[0]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC "data[1]" K5;   // J5-6; console pin 9
+IO_PORT "data[1]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC "data[2]" K11;   // J5-7; console pin 10
+IO_PORT "data[2]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC "data[3]" L11;   // J5-8; console pin 12
+IO_PORT "data[3]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC "data[4]" E11;   // J5-9; console pin 13
+IO_PORT "data[4]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC "data[5]" E10;   // J5-10; console pin 15
+IO_PORT "data[5]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC "data[6]" A11;   // J5-11; console pin 16
+IO_PORT "data[6]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC "data[7]" A10;   // J5-12; console pin 18
+IO_PORT "data[7]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC "csel" B11;   // J4-7; console pin 3
+IO_PORT "csel" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC "bit_clock" B10;   // J4-8; console pin 22
+IO_PORT "bit_clock" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC "side" D11;   // J4-9; console pin 19
+IO_PORT "side" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC "bit_in" D10;   // J4-10; console pin 21
+IO_PORT "bit_in" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC "pad_wire" G11;   // J4-11; controller data, input only, 1 k in series
+IO_PORT "pad_wire" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_LOC "silent" G10;   // J4-12; leave open for sound
+IO_PORT "silent" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC "led" E8;   // dock LED3 READY
+IO_PORT "led" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC "board[0]" H11;   // dock button S1
+IO_PORT "board[0]" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC "board[1]" H10;   // dock button S2
+IO_PORT "board[1]" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC "uart_rx" B3;   // from dock USB bridge
+IO_PORT "uart_rx" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC "uart_tx" C3;   // to dock USB bridge
+IO_PORT "uart_tx" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC "flash_cs_n" E6;   // needs use_mspi_as_gpio
+IO_PORT "flash_cs_n" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC "flash_sclk" E7;   // CCLK, needs use_mspi_as_gpio
+IO_PORT "flash_sclk" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC "flash_mosi" D6;   // needs use_mspi_as_gpio
+IO_PORT "flash_mosi" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC "flash_miso" E5;   // needs use_mspi_as_gpio
+IO_PORT "flash_miso" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC "tmds_p[0]" H8;   // J6-7, n = H7 = J6-8
+IO_PORT "tmds_p[0]" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC "tmds_p[1]" G7;   // J6-9, n = G8 = J6-10
+IO_PORT "tmds_p[1]" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC "tmds_p[2]" F5;   // J6-11, n = G5 = J6-12
+IO_PORT "tmds_p[2]" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC "tmds_clk_p" H5;   // J6-5, n = J5 = J6-6
+IO_PORT "tmds_clk_p" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;

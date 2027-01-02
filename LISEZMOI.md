@@ -102,7 +102,7 @@ Accessibles depuis **OSD Page 2 `[2/2]` → `PRESET`** (**`L` / `R` / `Z`** pour
 | `3` / `q3` | `< CRT PVM>` | `CRISP` | `MED` | `GRILLE` | `CRT 2.4` | `FIT` | Moniteur Trinitron/PVM (scanlines bloom + grille verticale RGB) |
 | `4` / `q4` | `< CRT TV >` | `SMOOTH` | `LOW` | `SLOT` | `WARM D55` | `FIT` | Téléviseur cathodique chaleureux (masque slot décalé) |
 | `5` / `q5` | `< CRT BVM>` | `SHARP` | `HIGH` | `RGB 3PX` | `CRT 2.4` | `FIT` | Moniteur broadcast défini avec triades phosphore RVB |
-| `6` / `q6` | `< GBP LCD>` | `SHARP` | `OFF` | `LCD GRD` | `GBA/GBP` | `GBP` | Game Boy Player (grille LCD + palette portable) |
+| `6` / `q6` | `< GBP LCD>` | `SHARP` | `OFF` | `LCD GRD` | `GBA/GBP` | `INT` | Game Boy Player, deux lignes par rangée en 1080p (grille LCD + palette portable) |
 | `7` / `q7` | `<HD RAISR>` | `ULTRA` (RAISR) | `OFF` | `OFF` | `OFF` | `FIT` | RAISR 16-tap D4 Vague III avec **couleurs neutres** (`color_prof = 0`) |
 
 Tous les presets activent `DEINT = ELA`, `RANGE = FULL (0–255)` et `MATRIX = BT.601`.
@@ -111,7 +111,7 @@ Tous les presets activent `DEINT = ELA`, `RANGE = FULL (0–255)` et `MATRIX = B
 
 - **Tampons de lignes sans SDRAM (`< 1 ms` de latence) :** `15×` banques `SDPB` `1024×16` (`READ_MODE=1`) par moitié (**30 BSRAM**, **40 rangées × 720 px** — `INT 2X` sans rebouclage en `480p → 1080p`), gating `OCE` par banque et lecture 4 rangées sur cycle libre.
 - **Bascule dynamique d'horloge (`src/pll_cube.v`) :** `148,352 MHz` (`54 × 250 / 91`) en 720p (`half=1`) / 1080p et `178,022 MHz` (`54 × 300 / 91`) en 1920×1440 via `3× PLLA + DCS`, filtre de stabilité `wake_cnt` 64 cycles et registres `second_rst` / `locked_r`.
-- **Pipeline image (`src/pre_filter.v`, `src/enlarge.v`, `src/raisr_3x.v`, `src/raisr_rom.v`, `src/color_lut3d.v`, `PIC_DELAY = 67`) :** `4:3`/`16:9`, zoom/crop `FIT`/`INT`/`CROP640`/`CROP704`/`GBP`, pré-filtre `C3_pre` (dé-dithering damier Y + dé-striping chroma cosité + CAS 2D conditionnel `cas_en`), `SHARP`/`SMOOTH`/`CRISP`/`ULTRA` (RAISR 16-tap D4 8 phases), ELA 5 directions latence 0, matrice 9 bits `BT.601`/`BT.709`, Full/TV Limited, **LUT 3D tétraédrique `9×9×9 × 8` en 12 bits** (`12× pROMX9`) + dithering **TPDF `12 → 8` bits**, scanlines bloom, 6 masques phosphore et mires `BARS`/`GRID`/`PLUGE`/`CHECK`.
+- **Pipeline image (`src/pre_filter.v`, `src/enlarge.v`, `src/raisr_3x.v`, `src/raisr_rom.v`, `src/color_lut3d.v`, `PIC_DELAY = 67`) :** `4:3`/`16:9`, zoom/crop `FIT`/`INT`/`CROP640`/`CROP704`, pré-filtre `C3_pre` (dé-dithering damier Y + dé-striping chroma cosité + CAS 2D conditionnel `cas_en`), `SHARP`/`SMOOTH`/`CRISP`/`ULTRA` (RAISR 16-tap D4 8 phases), ELA 5 directions latence 0, matrice 9 bits `BT.601`/`BT.709`, Full/TV Limited, **LUT 3D tétraédrique `9×9×9 × 8` en 12 bits** (`12× pROMX9`) + dithering **TPDF `12 → 8` bits**, scanlines bloom, 6 masques phosphore et mires `BARS`/`GRID`/`PLUGE`/`CHECK`.
 - **HDMI 1.4b / 2.1 & Audio Pro (`src/hdmi_tx.v`, `src/cube_sound.v`) :** FIFO audio 4 banques, bascule atomique 32/48 kHz (`N = 4096 / 6144`, bits IEC-60958 dynamiques, `aud_flush`), ACR `~1000 Hz`, watchdog de pause, `0-BCLK` GC / `1-BCLK` Philips I2S, routage `STEREO`/`SWAP`/`MONO`/`MUTE`, gain `-12..+12 dB` (bypass bit-exact à `0 dB`), soft-clipper 3 étages (`±24576`), VU-mètre crête/clip, AVI Auto Game Mode & Underscan, SPD `0x83`, ALLM `0x81`, GCP `AVMUTE`, polarité CVT-RB `+H/-V` en 1440p et mode DVI.
 - **OSD 2 pages, Flash, UART & Auto-test (`src/menu.v`, `src/menu_view.v`, `src/pad.v`, `src/flash_cfg.v`, `src/uart_bridge.v`, `src/gc_synth.v`) :**
   - **Page 1 :** `SCREEN`, `ASPECT`, `EDGES`, `SCAN`, `MASK`, `DEINT`, `RANGE`, `HDMI`, `TEST`, `OK`.
@@ -149,7 +149,7 @@ Contrainte `src/cube.sdc` (`clk = 178,017 MHz`, `clk54 = 53,999 MHz`) :
 - **Wave D** (`16:9`, ACR `~1000 Hz`, `CRISP`, `ELA`, scanlines, `TV Limited`, `BARS`/`GRID`, pause audio, `1080p → 720p`) : **179/179 ok**.
 - **Wave E** (`240p` 262 lignes, `32 kHz`, `ALLM 0x81`, `MASK`, `PLUGE`, `CHECK`) : **105/105 ok**.
 - **Wave F** (`240p262` 720p/1440p, `SLOT`/`SHADOW`, `PLUGE` 720p/TV, `DVI`, I2S `1-BCLK`, `48↔32 kHz`) : **147/147 ok**.
-- **Wave G** (`BT.709`, `RGB 3PX`, `LCD GRID`, `color_lut` 1/5/7, `INT`/`CROP640`/`GBP`) : **162/162 ok**.
+- **Wave G** (`BT.709`, `RGB 3PX`, `LCD GRID`, `color_lut` 1/5/7, `INT`/`CROP640`) : **162/162 ok**.
 - **Wave H Audio Pro** (`SWAP`, `MONO`, `MUTE`, `+6 dB`, `-6 dB`) : **80/80 ok**.
 - **Wave I / II / III** (`INT 2X` 40 lignes, `1080p_ultra` `aligned_mean 10,03`, `1440p_ultra` `aligned_mean 15,04`, `1080p_ultra_vivid` avec RAISR 16-tap D4 Vague III + LUT 3D 12 bits) : **74/74 ok**.
 - **Modèles Gowin (`prim_sim.v`)** : **8/8 ok** (`bench_pll`, `bench_pll_cube` `148,37 / 178,00 / 148,37 MHz`, `bench_top` `3000/3000`, `bench_top_cube` `3000/3000` en 1080p & 1440p, élaboration GW5A `top_selftest`).

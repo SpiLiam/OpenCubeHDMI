@@ -109,7 +109,7 @@ Accessible from **OSD Page 2 `[2/2]` → `PRESET`** (press **`L` / `R` / `Z`** t
 | `3` / `q3` | `< CRT PVM>` | `CRISP` | `MED` | `GRILLE` | `CRT 2.4` | `FIT` | Pro Trinitron/PVM look (bloom scanlines + vertical aperture grille) |
 | `4` / `q4` | `< CRT TV >` | `SMOOTH` | `LOW` | `SLOT` | `WARM D55` | `FIT` | Warm living-room shadow/slot-mask CRT |
 | `5` / `q5` | `< CRT BVM>` | `SHARP` | `HIGH` | `RGB 3PX` | `CRT 2.4` | `FIT` | Sharp broadcast monitor with RGB phosphor triads |
-| `6` / `q6` | `< GBP LCD>` | `SHARP` | `OFF` | `LCD GRD` | `GBA/GBP` | `GBP` | Game Boy Player integer crop + LCD grid & handheld palette |
+| `6` / `q6` | `< GBP LCD>` | `SHARP` | `OFF` | `LCD GRD` | `GBA/GBP` | `INT` | Game Boy Player, two lines a row at 1080p + LCD grid & handheld palette |
 | `7` / `q7` | `<HD RAISR>` | `ULTRA` (RAISR) | `OFF` | `OFF` | `OFF` | `FIT` | Wave III 16-tap D4 RAISR with **neutral color** (`color_prof = 0`) |
 
 All presets default to `DEINT = ELA`, `RANGE = FULL (0–255)`, and `MATRIX = BT.601`.
@@ -119,7 +119,7 @@ All presets default to `DEINT = ELA`, `RANGE = FULL (0–255)`, and `MATRIX = BT
 - **Line-buffered scaler (`< 1 ms` latency, 0 SDRAM):** `15×` `1024×16` `SDPB` (`READ_MODE=1`) banks per half (**30 BSRAMs**, **40 console rows × 720 px** ring buffer — wrap-free `INT 2X` in `480p → 1080p`) with per-bank `OCE` gating and idle-cycle 4-row RAISR read.
 - **Dynamic clock switching (`src/pll_cube.v`):** `148.352 MHz` (`54 × 250 / 91`) for 720p (`half=1`) / 1080p and `178.022 MHz` (`54 × 300 / 91`) for 1920×1440 via `3× PLLA + DCS`, with 64-cycle `wake_cnt` stability filter and registered `second_rst` / `locked_r`.
 - **Image pipeline (`src/pre_filter.v`, `src/enlarge.v`, `src/raisr_3x.v`, `src/raisr_rom.v`, `src/color_lut3d.v`, `PIC_DELAY = 67`):**
-  - **Aspect & Zoom/Crop:** `4:3` and `16:9` widescreen, plus `FIT` / `INT` / `CROP640` / `CROP704` / `GBP`.
+  - **Aspect & Zoom/Crop:** `4:3` and `16:9` widescreen, plus `FIT` / `INT` / `CROP640` / `CROP704`.
   - **54 MHz pre-filter (`C3_pre`):** checkerboard-selective Bayer RGB565 Y de-dithering + cosited 1D vertical chroma de-striping + zero-bias `towards_c` rounding + isotropic 2D CAS (`cas_en` active only in `CRISP` to prevent pre-ringing before RAISR).
   - **Edges & SR:** `SHARP`, `SMOOTH`, `CRISP` (4-tap clamped Catmull-Rom + luma-guided chroma snap), and **`ULTRA` (Wave III 16-tap D4-folded 8-phase RAISR + `[min4, max4]` anti-ringing)**.
   - **Deinterlacing (`480i` / `576i`):** Bob or 0-latency 5-direction virtual-midline ELA.
@@ -167,7 +167,7 @@ Constrained by `src/cube.sdc` (`clk = 178.017 MHz`, `clk54 = 53.999 MHz`):
 - **Wave D** (`16:9`, ACR `~1000 Hz`, `CRISP`, `ELA`, scanlines, `TV Limited`, `BARS`/`GRID`, pause recovery, live `1080p → 720p`): **179/179 ok**.
 - **Wave E** (`240p` 262-line, `32 kHz`, `ALLM 0x81`, `MASK`, `PLUGE`, `CHECK`): **105/105 ok**.
 - **Wave F** (`720p`/`1440p` `240p262`, `SLOT`/`SHADOW`, `720p`/`TV` `PLUGE`, `DVI`, `1-BCLK` I2S, live `48↔32 kHz` switch): **147/147 ok**.
-- **Wave G** (`BT.709`, `RGB 3PX`, `LCD GRID`, `color_lut` 1/5/7, `INT`/`CROP640`/`GBP` zoom): **162/162 ok**.
+- **Wave G** (`BT.709`, `RGB 3PX`, `LCD GRID`, `color_lut` 1/5/7, `INT`/`CROP640` zoom): **162/162 ok**.
 - **Wave H Audio Pro** (`SWAP`, `MONO`, `MUTE`, `+6 dB`, `-6 dB`): **80/80 ok**.
 - **Wave I / II / III** (`INT 2X` 40-row wrap-free, `1080p_ultra` `aligned_mean 10.03`, `1440p_ultra` `aligned_mean 15.04`, `1080p_ultra_vivid` with Wave III 16-tap D4 RAISR + 12-bit 3D LUT): **74/74 ok**.
 - **Gowin primitive models (`prim_sim.v`)**: **8/8 ok** (`bench_pll`, `bench_pll_cube` `148.37 / 178.00 / 148.37 MHz`, `bench_top` `3000/3000`, `bench_top_cube` `3000/3000` in 1080p & 1440p, `top_selftest` GW5A elaboration).

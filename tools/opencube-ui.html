@@ -90,7 +90,7 @@ const ITEMS = [
   ['v', 'RGB Range', ['FULL', 'TV LIM']],
   ['b', 'Color Matrix', ['BT.601', 'BT.709']],
   ['c', 'Color LUT', ['OFF', 'CRT 2.4', 'JP 9300K', 'WARM D55', 'GBA/GBP', 'BOOST', 'VIVID', 'DMG GRN']],
-  ['z', 'Zoom / Crop', ['FIT', 'INT 2X', 'CROP 640', 'CROP 704', 'GBP']],
+  ['z', 'Zoom / Crop', ['FIT', 'INT 2X', 'CROP 640', 'CROP 704']],
   ['h', 'HDMI Mode', ['GAME', 'ALLM', 'DVI']],
   ['p', 'Test Pattern', ['OFF', 'BARS', 'GRID', 'PLUGE', 'CHECK']],
   ['a', 'Audio Route', ['STEREO', 'SWAP', 'MONO', 'MUTE']],
@@ -160,16 +160,24 @@ async function connect() {
   document.getElementById('btnConn').textContent = 'Connected';
   log('Connected at 115200 8N1.');
   send('?');
+  clearInterval(pollTimer);
   pollTimer = setInterval(() => { if (writer) send('?'); }, 1000);
   let buf = '';
   const dec = new TextDecoder();
-  while (true) {
+  try { while (true) {
     const { value, done } = await reader.read();
     if (done) break;
     buf += dec.decode(value);
     const lines = buf.split(/\r?\n/);
     buf = lines.pop();
     lines.forEach(parseLine);
+  } } finally {     // the cable was pulled out, or the board went off
+    clearInterval(pollTimer);
+    reader.releaseLock(); if (writer) writer.releaseLock();
+    writer = null;
+    document.getElementById('btnConn').textContent = 'Connect';
+    log('! Disconnected.');
+    port.close().catch(() => {});
   }
 }
 document.getElementById('btnConn').onclick = () => connect().catch(e => log('! ' + e.message));
