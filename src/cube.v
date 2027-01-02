@@ -111,7 +111,7 @@ module cube #(
         first_hdmi, first_test_pat, first_aud_route, first_aud_gain, i2s_delay,
         pad_wire, board,
         {pal, fast, interlaced}, shown_s54[1],
-        flash_load_valid, flash_load_data, flash_save_done,
+        flash_load_valid && flash_boot_done, flash_load_data, flash_save_done,     // the last record, not the first found
         uart_cmd_stb, uart_cmd_id, uart_cmd_val,
         resolution54, wide54, edge54, scan54, mask54, deint54, tv54, bt709_54,
         color54, zoom54, hdmi54, pat54, aroute54, again54, i2s54, aprof54, preset54,
@@ -347,7 +347,13 @@ module cube #(
     wire        aud_mute    = shown_once && !shown;
     wire        tx_sound_on = sound_on && (hdmi_c != 2'd2);
     wire        tx_allm     = (hdmi_c == 2'd1);
-    wire        tx_avmute   = (res_chg_d != 4'd0) || res_restart;
+    // The screen is told to show nothing for a change of resolution: 3 pictures, as the packet leaves once a picture
+    reg  [23:0] mute_left = 24'd0;
+    wire        tx_avmute = mute_left[23];
+    always @(posedge clk)
+        if (reset)               mute_left <= 24'd0;
+        else if (res_chg_d != 0) mute_left <= 24'hFFFFFF;
+        else if (mute_left[23])  mute_left <= mute_left - 24'd1;
     cube_sound sound (
         clk, reset, res_in, half, aud_mute, i2s_c, again_c, aroute_c,
         bit_clock, side, bit_in,

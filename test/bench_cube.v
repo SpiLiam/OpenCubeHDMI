@@ -115,6 +115,13 @@ module bench_cube;
         if (shown && dut.settle_pulse && dut.correction != 0) moved <= moved + 1;
     end
 
+    integer told_set = 0, told_clear = 0;
+    reg     gcp_before = 0;
+    always @(posedge clk) begin
+        gcp_before <= dut.tx.is_gcp;
+        if (dut.tx.is_gcp && !gcp_before) begin if (dut.tx.avmute_t) told_set <= told_set + 1; else told_clear <= told_clear + 1; end
+    end
+
     task press_board(input [1:0] btn);
         begin
             board = btn;
@@ -171,6 +178,8 @@ module bench_cube;
                 @(negedge clk);
                 $fwrite(f, "%h%h%h\n", t2, t1, t0);
             end
+            $display("%0s   the screen is told to show nothing in %0d pictures, then to show again in %0d",
+                     told_set >= 2 && told_clear >= 1 ? "ok" : "BAD", told_set, told_clear);
             $display("%0s   switch720: res_in=%0d shown=%0d fast_clk=%0d restarts=%0d",
                      (dut.res_in == 2'd0 && shown && !fast_clk) ? "ok" : "BAD",
                      dut.res_in, shown, fast_clk, restarts);

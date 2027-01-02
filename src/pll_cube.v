@@ -51,6 +51,7 @@ module pll_cube (
     reg [1:0] lock2_s    = 2'b00;
     reg [4:0] switch_wait = 5'd0;
     reg [5:0] wake_cnt    = 6'd0;
+    reg [19:0] settle_cnt = 20'd0;
     reg       switching   = 1'b0;
     reg       second_rst  = 1'b1;
     reg       locked_r    = 1'b0;
@@ -96,14 +97,17 @@ module pll_cube (
             ST_SWITCH: begin
                 switching <= 1'b1;
                 if (&switch_wait) begin
-                    switching <= 1'b0;
-                    state     <= ST_SETTLE;
+                    switching  <= 1'b0;
+                    settle_cnt <= 20'd0;
+                    state      <= ST_SETTLE;
                 end else
                     switch_wait <= switch_wait + 5'd1;
             end
             default: begin
-                // Wait for second PLL to re-lock before powering down the old stage-1 PLL.
-                if (lock2_s[1]) begin
+                // Wait for second PLL to re-lock before powering down the old stage-1 PLL. Not for ever: after 19 ms (6 ms at
+                // most, says the maker) we go back to ST_RUN, or the menu could never return to the resolution before.
+                settle_cnt <= settle_cnt + 20'd1;
+                if (lock2_s[1] || &settle_cnt) begin
                     pwd_1080 <= fast_sel;
                     pwd_1440 <= !fast_sel;
                     state    <= ST_RUN;
