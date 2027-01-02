@@ -104,7 +104,7 @@ module bench_live;
     end
 
     // the rows read: two advances give a blue and a red, which give the number of the row and the picture it is from
-    integer checked = 0, wrong = 0, torn = 0, wrong_field = 0, lead_min = 999, lead_max = -999, lead, n_a, n_b, asked;
+    integer past = 0, past_max = 0, checked = 0, wrong = 0, torn = 0, wrong_field = 0, lead_min = 999, lead_max = -999, lead, n_a, n_b, asked;
     reg     asked_to = 0, looking = 0, odd = 0, have_tag = 0, tag = 0, t_a, t_b;
     reg [7:0] blue_a, blue_b;
     function integer number(input [7:0] blue, input [7:0] red);
@@ -116,6 +116,11 @@ module bench_live;
     always @(posedge clk) if (asked_to && dut.enlarge.turn_row && dut.enlarge.next_first) looking <= 1;    // whole pictures only
     always @(posedge clk) if (looking && dut.enlarge.shown_e) begin
         if (dut.enlarge.turn_row && dut.enlarge.next_first) have_tag <= 0;
+        if (dut.enlarge.wr_fill) past <= 0;
+        else if (dut.enlarge.advance_e && dut.enlarge.col_e_719) begin
+            past <= past + 1;
+            if (past >= past_max) past_max <= past + 1;
+        end
         if (dut.enlarge.wr_fill) begin
             odd  <= 0;
             lead = $signed({1'b0, dut.port.row}) - $signed(dut.enlarge.upper);
@@ -153,9 +158,9 @@ module bench_live;
         repeat (points * (pictures - 3) * (res == 2'd0 ? 2 : 1)) @(posedge clk);
         asked_to = 1;
         repeat (points * 3 * (res == 2'd0 ? 2 : 1)) @(posedge clk);
-        $display("%0s   %0d points read, %0d from a wrong row, %0d torn, %0d of the wrong field; the console leads by %0d to %0d rows; %0d jumps",
-                 shown && checked > 500000 && wrong + torn + wrong_field == 0 && restarts <= allowed ? "ok" : "BAD",
-                 checked, wrong, torn, wrong_field, lead_min, lead_max, restarts);
+        $display("%0s   %0d points read, %0d from a wrong row, %0d torn, %0d of the wrong field; the console leads by %0d to %0d rows; %0d jumps; %0d columns past the last",
+                 shown && checked > 500000 && wrong + torn + wrong_field == 0 && restarts <= allowed && past_max <= 8 ? "ok" : "BAD",
+                 checked, wrong, torn, wrong_field, lead_min, lead_max, restarts, past_max);
         $finish;
     end
 endmodule
