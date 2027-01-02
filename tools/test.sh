@@ -176,6 +176,23 @@ wait
 judge "BAD  Wave E tests" /tmp/c/6_*.txt
 echo "ALL WAVE E CHECKS PASSED ($(grep -c '^ok' /tmp/c/6_*.txt | awk -F: '{s+=$2} END{print s}') checks)"
 
+echo "--- each row has one color up to the last column"
+rm -f /tmp/c/9_*.txt
+mkdir -p /tmp/c/level && cd /tmp/c/level && python3 /work/test/console.py 480p stripes
+level() {    # tag, res, points, bench flags
+    mkdir -p "/tmp/c/level/$1" && cd "/tmp/c/level/$1" && cp ../port.hex . && rm -f picture0.ppm
+    /tmp/c/obj_dir/bench +size=900900 +frame=900900 +points=$3 $4 | grep -v finish
+    python3 /work/test/check.py 480p "$2" --real > check.txt
+    python3 /work/test/level.py 0 1920
+}
+(level ultra_scan  1440p 2970000 "+res=2 +ultra +scan=3"         > /tmp/c/9_ultra_scan.txt 2>&1;  echo finished >> /tmp/c/9_ultra_scan.txt) &
+(level wide_ultra  1080p 2475000 "+res=1 +ultra +wide"           > /tmp/c/9_wide_ultra.txt 2>&1;  echo finished >> /tmp/c/9_wide_ultra.txt) &
+(level wide_smooth 1080p 2475000 "+res=1 +smooth +wide +scan=2"  > /tmp/c/9_wide_smooth.txt 2>&1; echo finished >> /tmp/c/9_wide_smooth.txt) &
+(level crisp       1440p 2970000 "+res=2 +crisp"                 > /tmp/c/9_crisp.txt 2>&1;       echo finished >> /tmp/c/9_crisp.txt) &
+wait
+judge "BAD  line ends" /tmp/c/9_*.txt
+echo "ALL LINE END CHECKS PASSED ($(grep -c '^ok' /tmp/c/9_*.txt | awk -F: '{s+=$2} END{print s}') checks)"
+
 echo "--- Wave F hardware hardening & coverage tests"
 rm -f /tmp/c/7_*.txt
 wavef_240p262() {

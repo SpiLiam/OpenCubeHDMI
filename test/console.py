@@ -4,6 +4,7 @@
 """Plays the console: writes one picture, or two fields, as the bytes of the digital port, and what the screen should then
 show. console.py MODE [smooth] [720p|1080p|1440p]
 console.py MODE rows: two pictures or fields whose colors give the number of each row, for bench_live.
+console.py MODE stripes: every row has one color, another one than its neighbors, for level.py.
 
 The expected picture is worked out from the definition (areas, means, BT.601), not from the way the chip does it.
 """
@@ -14,6 +15,7 @@ from modes import MODES, RESOLUTIONS
 mode = MODES[sys.argv[1]]
 smooth = "smooth" in sys.argv[2:]
 numbered = "rows" in sys.argv[2:]
+stripes = "stripes" in sys.argv[2:]
 res_name = next((a for a in sys.argv[2:] if a in RESOLUTIONS), "1080p")
 res = RESOLUTIONS[res_name]
 W, H = 720, mode.rows
@@ -40,6 +42,10 @@ if numbered:            # no row between two others of the same side: pre_filter
     y[:] = 128; blanked[:] = False
     cb[:] = (16 + number % 220)[:, None]
     cr[:] = (20 + 60 * (number // 220) + 12 * (np.arange(H) % mode.fields))[:, None]
+
+if stripes:
+    blanked[:] = False
+    for plane in y, cb, cr: plane[:] = rng.integers(40, 216, H)[:, None]
 
 
 def byte_pair(row, column):

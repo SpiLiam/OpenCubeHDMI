@@ -105,6 +105,7 @@ module bench_live;
 
     // the rows read: two advances give a blue and a red, which give the number of the row and the picture it is from
     integer past = 0, past_max = 0, checked = 0, wrong = 0, torn = 0, wrong_field = 0, lead_min = 999, lead_max = -999, lead, n_a, n_b, asked;
+    reg     first = 0, last = 0;
     reg     asked_to = 0, looking = 0, odd = 0, have_tag = 0, tag = 0, t_a, t_b;
     reg [7:0] blue_a, blue_b;
     function integer number(input [7:0] blue, input [7:0] red);
@@ -123,6 +124,8 @@ module bench_live;
         end
         if (dut.enlarge.wr_fill) begin
             odd  <= 0;
+            // the row of this line: upper already moves on while the last columns are read
+            asked <= $signed(dut.enlarge.upper); first <= dut.enlarge.above_all; last <= dut.enlarge.below_all;
             lead = $signed({1'b0, dut.port.row}) - $signed(dut.enlarge.upper);
             if (dut.port.row < 600) begin
                 if (lead < lead_min) lead_min <= lead;
@@ -133,16 +136,15 @@ module bench_live;
             odd <= !odd;
             if (!odd) begin blue_a <= dut.enlarge.a3[7:0]; blue_b <= dut.enlarge.b3[7:0]; end
             else if (dut.enlarge.v_in_win) begin        // not the black line above the picture, read for nothing
-                asked = $signed(dut.enlarge.upper);
                 n_a = number(blue_a, dut.enlarge.a3[7:0]); t_a = which(dut.enlarge.a3[7:0]);
                 n_b = number(blue_b, dut.enlarge.b3[7:0]); t_b = which(dut.enlarge.b3[7:0]);
                 checked <= checked + 1;
-                if ((!dut.enlarge.above_all && n_a != asked) || (!dut.enlarge.below_all && n_b != asked + 1)) begin
+                if ((!first && n_a != asked) || (!last && n_b != asked + 1)) begin
                     if (wrong < 3) $display("     line %0d: rows %0d and %0d, not %0d and the next", dut.enlarge.y_turn, n_a, n_b, asked);
                     wrong <= wrong + 1;
                 end else begin
-                    if (dut.enlarge.above_all) t_a = t_b;
-                    if (dut.enlarge.below_all) t_b = t_a;
+                    if (first) t_a = t_b;
+                    if (last) t_b = t_a;
                     have_tag <= 1; tag <= t_a;
                     if (t_a != t_b || (have_tag && tag != t_a)) torn <= torn + 1;
                     if (dut.enlarge.field && t_a != dut.enlarge.held[0]) wrong_field <= wrong_field + 1;

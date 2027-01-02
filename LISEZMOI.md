@@ -59,17 +59,17 @@ Les mods HDMI libres habituels sortent l'image native de la console (jusqu'au 48
 
 ## Vague III — RAISR 16-tap 4×4 D4-folded 8 phases & `C3_pre` (0 SDRAM)
 
-La Vague III améliore la Vague II dans le **même budget exact `56/56` BSRAM et `26,5/28` DSP** de la GW5A-25 — avec 3 cycles de latence en moins (`PIC_DELAY = 67`), une consommation réduite (`505,47 / 505,44 mW`), une **marge Rev B portée à `191,582 MHz`** (`+13,56 MHz` !) et **Rev A fermée à `178,203 MHz` (`TNS = 0,000`, `RAM16 = 0`)** avec le même RTL exact.
+La Vague III améliore la Vague II dans le **même budget exact `56/56` BSRAM et `26,5/28` DSP** de la GW5A-25 — avec 3 cycles de latence en moins (`PIC_DELAY = 67`), une consommation réduite (`502,62 / 502,56 mW`), **Rev B à `187,485 MHz`** et **Rev A à `178,075 MHz` (`TNS = 0,000`, `RAM16 = 0`)** avec le même RTL exact, et environ 8 % des CLS libres. Le routeur s'arrête dès que la cible est atteinte, et le même circuit bouge de plusieurs MHz d'une petite modification à l'autre : toujours refaire la synthèse et lire le rapport.
 
 ### Architecture matérielle
 
 - **`src/pre_filter.v` (`C3_pre` / `c3ab_best` à 54 MHz) :** remplace les 16× `soft_res` par un dé-dithering damier Bayer Y sélectif + dé-striping vertical chroma `[1,2,1]/4` guidé par `Y` cosité + arrondi zéro-biais `towards_c` (CAS 2D conservé pour `CRISP`).
 - **`src/raisr_3x.v` (latence 19 cycles après `c_d1`, `+15` cycles vs `mixed`) :**
   - **8 phases D4-folded `qtr_plus_third` (Set B)** : replie `{0, 1/4, 1/3, 1/2, 2/3, 3/4, 1}` en 8 phases canoniques dans les **mêmes 3× pROM `512×36`** via un permuteur 4×4 D4 à 2 étages et des contrôles `fcx_pre` enregistrés.
-  - **16-tap 4×4 complet (`C4a`, 0 DSP supplémentaire)** : **4 poids CSD 3 bits** (`{0, ±2, ±4, ±8}`) packés dans les 12 bits `[35:32]` auparavant inutilisés (`1 321 / 2 048` coins non nuls, `somme == 128`), retardés sur 8 registres scalaires et additionnés en `R11a` avec l'arrondi `+64`.
+  - **16-tap 4×4 complet (`C4a`, 0 DSP supplémentaire)** : **4 poids CSD 3 bits** (`{0, ±2, ±4, ±8}`) packés dans les 12 bits `[35:32]` auparavant inutilisés (`1 056 / 2 048` coins non nuls, `somme == 128`), retardés sur 8 registres scalaires et additionnés en `R11a` avec l'arrondi `+64`.
   - **Blend gradient 2 cycles shift-only + `R2_d4` + `6× sdpb16_delay #(.DELAY(8))`** : `0` SSRAM sur Rev A, `syn_preserve` sur `w6`, capture `cc6_r0/r1/r2` par pROM et réplication `rom_addr_0/1/2`.
-- **`src/raisr_rom.v` (`tools/raisr_rom.py`) :** 512 × (`12 int8 + 4 × 3 bits CSD`), `somme == 128` vérifiée sur 512/512 entrées (`3 pROM + 14 pROMX9`).
-- **`src/enlarge.v` :** quantification sous-pixel 3 bits `fcy_raw`/`fcx_s0` (`0..6`), `mix_s0..14` et `fcx_pre = fcx_pipe[19]`.
+- **`src/raisr_rom.v` (`tools/raisr_rom.py`) :** 512 × (`12 int8 + 4 × 3 bits CSD`), `somme == 128` vérifiée sur 512/512 entrées (`5 pROM + 12 pROMX9`).
+- **`src/enlarge.v` :** quantification sous-pixel 3 bits `fcy_raw`/`fcx_s0` (`0..6`), `mix_s0..6` et `fcx_pre = fcx_pipe[15]` ; ce qui dépend de la ligne ne change qu'au début d'une ligne (`wr_fill`).
 
 ### Benchmark hors-échantillon (6 jeux jamais vus, entraîné sur 18 jeux 3D Dolphin disjoints)
 
@@ -78,6 +78,8 @@ La Vague III améliore la Vague II dans le **même budget exact `56/56` BSRAM et
 | **1440p (`8/3 × 3`)** | `32,3576 → 32,5246` (**`+0,1670 dB`**) | `15 → 0` | `31,4313 → 31,5875` (**`+0,1562 dB`**) | `22 → 0` | **6 / 6** |
 | **1080p 4:3 (`2 × 2,25`)** | `32,5326 → 32,8143` (**`+0,2818 dB`**) | `34 → 0` | `31,5629 → 31,8159` (**`+0,2529 dB`**) | `56 → 0` | **6 / 6** |
 | **1080p 16:9 (`8/3 × 2,25`)** | `32,2181 → 32,5695` (**`+0,3514 dB`**) | `35 → 26` | `31,2833 → 31,6245` (**`+0,3412 dB`**) | `49 → 27` | **6 / 6** |
+
+> Mesures faites avec les premiers poids de la Vague III. Depuis, le troisième champ d'adresse est la hauteur du bord (`max(|dx|,|dy|)` à 4 / 8 / 32) et les poids ont été réentraînés : +0,003 à +0,013 dB en moyenne dans ces trois modes sur les mêmes jeux, donc les chiffres restent valables. Les couleurs sont maintenant mélangées de façon bilinéaire en `ULTRA` : +0,02 à +0,30 dB (RVB) sur quatre images de jeu.
 
 ### Validation RTL TMDS 10 bits sur vrais jeux (`PIC_DELAY = 67`)
 
@@ -128,17 +130,17 @@ Contrainte `src/cube.sdc` (`clk = 178,017 MHz`, `clk54 = 53,999 MHz`) :
 
 | Mesure | Rev A | Rev B |
 |---|---|---|
-| **Fréquence max `clk`** *(cible `178,017 MHz`)* | **`178,203 MHz`** (`TNS = 0,000`) | **`191,582 MHz`** (`TNS = 0,000`) |
-| **Fréquence max `clk54`** *(cible `53,999 MHz`)* | **`69,884 MHz`** (`TNS = 0,000`) | **`76,175 MHz`** (`TNS = 0,000`) |
+| **Fréquence max `clk`** *(cible `178,017 MHz`)* | **`178,075 MHz`** (`TNS = 0,000`) | **`187,485 MHz`** (`TNS = 0,000`) |
+| **Fréquence max `clk54`** *(cible `53,999 MHz`)* | **`81,381 MHz`** (`TNS = 0,000`) | **`70,154 MHz`** (`TNS = 0,000`) |
 | **Violations timing (Setup / Hold)** | **`0 / 0`** | **`0 / 0`** |
-| **Consommation totale** | **`505,470 mW`** | **`505,441 mW`** |
-| **BSRAM** *(blocs 18 Kb)* | **`56 / 56` (`100 %`)** (`39 SDPB + 3 pROM + 14 pROMX9`) | **`56 / 56` (`100 %`)** (`39 SDPB + 3 pROM + 14 pROMX9`) |
+| **Consommation totale** | **`502,616 mW`** | **`502,564 mW`** |
+| **BSRAM** *(blocs 18 Kb)* | **`56 / 56` (`100 %`)** (`39 SDPB + 5 pROM + 12 pROMX9`) | **`56 / 56` (`100 %`)** (`39 SDPB + 5 pROM + 12 pROMX9`) |
 | **DSP** | **`26,5 / 28` (`95 %`)** (`25 MULT12X12`) | **`26,5 / 28` (`95 %`)** (`25 MULT12X12`) |
-| **Logique** | `15 272 / 23 040` (`67 %`) · **`RAM16 = 0`** | `15 609 / 23 040` (`68 %`) · `RAM16 = 35` |
-| **Registres** | `16 250 / 23 280` (`70 %`) (`16 229 Logic + 21 I/O`) | `15 493 / 23 280` (`67 %`) (`15 472 Logic + 21 I/O`) |
-| **CLS** | `11 091 / 11 520` (`97 %`, 429 libres) | `10 953 / 11 520` (`96 %`, 567 libres) |
+| **Logique** | `13 966 / 23 040` (`61 %`) · **`RAM16 = 0`** | `14 221 / 23 040` (`62 %`) · `RAM16 = 33` |
+| **Registres** | `14 505 / 23 280` (`63 %`) (`14 484 Logic + 21 I/O`) | `13 744 / 23 280` (`60 %`) (`13 723 Logic + 21 I/O`) |
+| **CLS** | `10 572 / 11 520` (`92 %`, 948 libres) | `10 608 / 11 520` (`93 %`, 912 libres) |
 
-### Suite de simulation Docker (`tools/test.sh` + `prim_sim.v` : `1 235 ok / 0 BAD`)
+### Suite de simulation Docker (`tools/test.sh` + `prim_sim.v` : `1 267 ok / 0 BAD`)
 
 - **Mire HDMI, Auto Game Mode & SPD** (`bench`) : **18/18 ok**.
 - **OSD 2 pages, Joybus, preset `HD RAISR`, toast HUD & `menu_view`** (`bench_menu`) : **49/49 ok**.
@@ -146,12 +148,15 @@ Contrainte `src/cube.sdc` (`clk = 178,017 MHz`, `clk54 = 53,999 MHz`) :
 - **Pont USB-C UART & commandes live** (`bench_uart`) : **17/17 ok**.
 - **Auto-test sans soudure `gc_synth → cube` & 48/32 kHz** (`bench_synth`) : **4/4 ok**.
 - **Console → écran** (`720p`, `1080p`, `1440p` × 6 modes + `smooth` + 8 changements de mode) : **394/394 ok**.
-- **Wave D** (`16:9`, ACR `~1000 Hz`, `CRISP`, `ELA`, scanlines, `TV Limited`, `BARS`/`GRID`, pause audio, `1080p → 720p`) : **179/179 ok**.
+- **Wave D** (`16:9`, ACR `~1000 Hz`, `CRISP`, `ELA`, scanlines, `TV Limited`, `BARS`/`GRID`, pause audio, `1080p → 720p`) : **180/180 ok**.
 - **Wave E** (`240p` 262 lignes, `32 kHz`, `ALLM 0x81`, `MASK`, `PLUGE`, `CHECK`) : **105/105 ok**.
 - **Wave F** (`240p262` 720p/1440p, `SLOT`/`SHADOW`, `PLUGE` 720p/TV, `DVI`, I2S `1-BCLK`, `48↔32 kHz`) : **147/147 ok**.
-- **Wave G** (`BT.709`, `RGB 3PX`, `LCD GRID`, `color_lut` 1/5/7, `INT`/`CROP640`) : **162/162 ok**.
+- **Wave G** (`BT.709`, `RGB 3PX`, `LCD GRID`, `color_lut` 1/5/7, `INT`/`CROP640`) : **144/144 ok**.
 - **Wave H Audio Pro** (`SWAP`, `MONO`, `MUTE`, `+6 dB`, `-6 dB`) : **80/80 ok**.
 - **Wave I / II / III** (`INT 2X` 40 lignes, `1080p_ultra` `aligned_mean 10,03`, `1440p_ultra` `aligned_mean 15,04`, `1080p_ultra_vivid` avec RAISR 16-tap D4 Vague III + LUT 3D 12 bits) : **74/74 ok**.
+- **Réglages enregistrés** (`bench_save`) : **15/15 ok**.
+- **Changements en direct, chaque ligne lue est la bonne** (`bench_live` : netteté, modes console, zooms) : **18/18 ok**.
+- **Chaque ligne garde sa couleur jusqu'à la dernière colonne** (`test/level.py` : 16:9 et 1440p, scanlines, `ULTRA`, `SMOOTH`, `CRISP`) : **8/8 ok**.
 - **Modèles Gowin (`prim_sim.v`)** : **8/8 ok** (`bench_pll`, `bench_pll_cube` `148,37 / 178,00 / 148,37 MHz`, `bench_top` `3000/3000`, `bench_top_cube` `3000/3000` en 1080p & 1440p, élaboration GW5A `top_selftest`).
 - **Validation RTL 1440p & 1080p sur vrais jeux** (*mkdd*, *ww*, `sharp` & `ultra/RAISR` × `1440p`/`1080p 4:3`/`1080p 16:9`) : **12/12 ok**.
 - **Matrice multi-jeux Vague III** (`test/check.py --real`, `480p`/`480i`/`576p`/`576i` × `720p`/`1080p`/`1440p`) : **[12/12 PASS (`207/207` vérifications)](docs/COMPATIBILITY.md)**.
@@ -178,7 +183,7 @@ La fiche technique de la puce autorise jusqu'à 2,0 Gbit/s par paire de sortie.
 |---|---|---|
 | 1280×720 | ~0,74 Gbit/s | implémenté & validé en simulation + Gowin STA |
 | 1920×1080 | 1,49 Gbit/s | implémenté & validé en simulation + Gowin STA |
-| 1920×1440 (4:3) | ~1,78 Gbit/s | implémenté & validé en simulation + Gowin STA (**`178,203 / 191,582 MHz`** vs `178,017 MHz`, `TNS = 0,000`) |
+| 1920×1440 (4:3) | ~1,78 Gbit/s | implémenté & validé en simulation + Gowin STA (**`178,075 / 187,485 MHz`** vs `178,017 MHz`, `TNS = 0,000`) |
 | 2560×1440 | ~2,42 Gbit/s | impossible sans puce HDMI externe (ex. MS7210) |
 
 ## Matériel pour l'essai

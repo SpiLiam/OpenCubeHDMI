@@ -71,11 +71,11 @@ Sur les premières captures de *Wind Waker*, le mode **`480p → 1080p` `INT 2X`
 
 | Mesure | Rev A | Rev B |
 |---|---|---|
-| **Fréquence max `clk`** *(cible `178,017 MHz`)* | **`178,203 MHz`** (`TNS = 0,000`) | **`191,582 MHz`** (`TNS = 0,000`) |
-| **Fréquence max `clk54`** *(cible `53,999 MHz`)* | **`69,884 MHz`** (`TNS = 0,000`) | **`76,175 MHz`** (`TNS = 0,000`) |
+| **Fréquence max `clk`** *(cible `178,017 MHz`)* | **`178,075 MHz`** (`TNS = 0,000`) | **`187,485 MHz`** (`TNS = 0,000`) |
+| **Fréquence max `clk54`** *(cible `53,999 MHz`)* | **`81,381 MHz`** (`TNS = 0,000`) | **`70,154 MHz`** (`TNS = 0,000`) |
 | **Violations timing (Setup / Hold)** | **`0 / 0`** | **`0 / 0`** |
-| **Logic / Registres** | `15 272 / 23 040` (`67 %`) · `16 250` (`70 %`) · `RAM16 = 0` | `15 609 / 23 040` (`68 %`) · `15 493` (`67 %`) · `RAM16 = 35` |
-| **CLS** | `11 091 / 11 520` (`97 %`, 429 libres) | `10 953 / 11 520` (`96 %`, 567 libres) |
-| **BSRAM** *(18 Kb)* | **`56 / 56` (`100 %`)** (`39 SDPB + 3 pROM + 14 pROMX9`) | **`56 / 56` (`100 %`)** (`39 SDPB + 3 pROM + 14 pROMX9`) |
+| **Logic / Registres** | `13 966 / 23 040` (`61 %`) · `14 505` (`63 %`) · `RAM16 = 0` | `14 221 / 23 040` (`62 %`) · `13 744` (`60 %`) · `RAM16 = 33` |
+| **CLS** | `10 572 / 11 520` (`92 %`, 948 libres) | `10 608 / 11 520` (`93 %`, 912 libres) |
+| **BSRAM** *(18 Kb)* | **`56 / 56` (`100 %`)** (`39 SDPB + 5 pROM + 12 pROMX9`) | **`56 / 56` (`100 %`)** (`39 SDPB + 5 pROM + 12 pROMX9`) |
 | **DSP** | **`26,5 / 28` (`95 %`)** (`25 MULT12X12`) | **`26,5 / 28` (`95 %`)** (`25 MULT12X12`) |
-| **Consommation totale** | **`505,470 mW`** | **`505,441 mW`** |
+| **Consommation totale** | **`502,616 mW`** | **`502,564 mW`** |
