@@ -1008,7 +1008,8 @@ module enlarge #(
     reg signed [11:0] c_bb;
     wire [9:0]  g_sum13 = {1'b0, g_dark} + {2'b00, bloom_q14[16:9]};
     // 0-DSP CRT phosphor mask / LCD grid coordinate delay (RAM16 SRL + registered output FF)
-    reg [6:0] mask_pipe [0:PICTURE_DELAY-23];
+    // In flip-flops: its block RAM is worth more to the 15-bit x 65 line-up delay of hdmi_tx.
+    reg [6:0] mask_pipe [0:PICTURE_DELAY-23] /* synthesis syn_srlstyle = "registers" */;
     reg [6:0] mask_tok_r /* synthesis syn_preserve = 1 */;
     reg [2:0] mask_hit14;
     wire       slot_bar = (mask_tok_r[1] ? (mask_tok_r[3:2] == 2'd1) : (mask_tok_r[3:2] == 2'd3));

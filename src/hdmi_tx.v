@@ -619,16 +619,34 @@ module hdmi_tx #(
 
     // ------------------------------------------------------------ line up with the picture
     localparam WAIT = PICTURE_DELAY - 3;
-    // plain registers: the Gowin tool would otherwise make slower shift memories of these and of the ones in tmds_lane
-    reg [14:0] line_up [0:WAIT] /* synthesis syn_srlstyle = "registers" */;
-    always @* line_up[0] = {kind, w2, w1, w0};
-    genvar lu_i;
+    // A pure delay of WAIT clocks. The long one of the whole chip is kept in one block RAM (15 bits x 65 would
+    // otherwise take ~975 flip-flops): a ring where the write pointer stays WAIT-2 ahead of the read pointer, then
+    // two output registers. Short delays (the other tops and the bench, WAIT = 1) stay plain registers.
+    wire [14:0] now;
     generate
-        for (lu_i = 0; lu_i < WAIT; lu_i = lu_i + 1) begin : lu_stg
-            always @(posedge clk) line_up[lu_i + 1] <= line_up[lu_i];
+        if (WAIT >= 3 && WAIT <= 128) begin : ring
+            reg [14:0] line_up [0:127] /* synthesis syn_ramstyle = "block_ram" */;
+            reg [6:0]  lu_wr = WAIT - 2;
+            reg [6:0]  lu_rd = 7'd0;
+            reg [14:0] lu_q, lu_out;
+            always @(posedge clk) begin
+                line_up[lu_wr] <= {kind, w2, w1, w0};
+                lu_wr  <= lu_wr + 7'd1;
+                lu_rd  <= lu_rd + 7'd1;
+                lu_q   <= line_up[lu_rd];
+                lu_out <= lu_q;
+            end
+            assign now = lu_out;
+        end else begin : plain
+            reg [14:0] line_up [0:WAIT] /* synthesis syn_srlstyle = "registers" */;
+            always @* line_up[0] = {kind, w2, w1, w0};
+            genvar lu_i;
+            for (lu_i = 0; lu_i < WAIT; lu_i = lu_i + 1) begin : lu_stg
+                always @(posedge clk) line_up[lu_i + 1] <= line_up[lu_i];
+            end
+            assign now = line_up[WAIT];
         end
     endgenerate
-    wire [14:0] now = line_up[WAIT];
 
     // The words reach the last step of a lane 6 clocks after rgb.
     // Replicated once_* flags keep fanout from ~58 down to <=15 per copy.
