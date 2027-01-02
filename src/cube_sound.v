@@ -127,6 +127,7 @@ module cube_sound (
     reg [2:0]         inst_vu_l_r, inst_vu_r_r;
     reg               clip_hit_r;
     reg [9:0]         vu_win_cnt;
+    reg               vu_win_end;       // vu_win_cnt is all ones (registered; strobes are many clocks apart)
     reg               vu_clip_win;
     reg        other /* synthesis syn_preserve = 1 */ = 1'b0;
     reg        half_s /* synthesis syn_preserve = 1 */ = 1'b0;
@@ -293,6 +294,7 @@ module cube_sound (
             end else if (!(&samp_clks))
                 samp_clks <= samp_clks + {12'd0, inc};
 
+            vu_win_end <= &vu_win_cnt;
             // Leaky peak VU meter (2-stage pipeline: abs_to_vu -> compare/decay/toggle)
             if (strobe_vu) begin
                 strobe_vu2  <= 1'b1;
@@ -302,7 +304,7 @@ module cube_sound (
                     vu_clip     <= 1'b1;
                     vu_clip_win <= 1'b1;
                 end
-                if (&vu_win_cnt) begin
+                if (vu_win_end) begin
                     vu_win_cnt  <= 10'd0;
                     vu_clip_win <= 1'b0;
                     if (!clip_hit_r && !vu_clip_win) vu_clip <= 1'b0;
@@ -337,7 +339,8 @@ module cube_sound (
 
         // Audio gain & soft-clip pipeline kept outside sound_rst (valid flags are cleared every cycle/rst!)
         // Stage 1b: partial shift-add ramp terms from registered l_rt_r/r_rt_r (+8 folded into p0)
-        if (scale_v0) begin
+        // (loaded on every clock: the next stage only reads them one clock after scale_v0)
+        begin
             l_p0     <= (gain[0] ? $signed({l_rt_r[15], l_rt_r}) : 17'sd0) + 17'sd8;
             l_p1     <= gain[1] ? {l_rt_r, 1'b0}          : 17'sd0;
             l_p2     <= gain[2] ? {l_rt_r, 2'b0}          : 18'sd0;
@@ -346,7 +349,7 @@ module cube_sound (
             r_p1     <= gain[1] ? {r_rt_r, 1'b0}          : 17'sd0;
             r_p2     <= gain[2] ? {r_rt_r, 2'b0}          : 18'sd0;
             r_p3     <= gain[3] ? {r_rt_r, 3'b0}          : 19'sd0;
-            scale_v1 <= 1'b1;
+            scale_v1 <= scale_v0;
         end
         // Stage 2: pure 2-input partial sums (+8 already in l_p0/r_p0)
         if (scale_v1) begin

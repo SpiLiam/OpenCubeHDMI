@@ -8,7 +8,7 @@
 //   (4x4 16-tap full patch, sum == 128, 0 extra DSP!).
 // - 2-stage 4x4 D4 patch permuter before 6 x 16-bit SDPB ring delays (DELAY=8) + 8-stage scalar corner delay.
 // - 2-clk shift-only gradient blend (0/1-4/1-2/3-4/1) + registered D4 gradient transform (R2_d4).
-// - 0-DSP coherence & 16-angle octant classifier (4-stage restoring ratio_q4 + pipelined shift-add thresholds).
+// - 0-DSP edge-strength (max(|dx|,|dy|): 4, 8, 32) & 16-angle octant classifier (pipelined shift-add thresholds).
 // - 12 x MULT12X12 (6.0 DSP) signed MAC + 4 x 3b CSD corner shift-add folded into R11a with +64 rounding.
 // - Strict [min4, max4] anti-ringing clamp (m = 0) and [16, 235] studio-Y clamp.
 // - Latency: exactly 19 clocks after (c_d1, fcx_in, fcy_in) = +15 clocks relative to enlarge.v `mixed`.
@@ -16,7 +16,7 @@ module raisr_3x (
     input  wire       clk,
     input  wire       enable,           // unused internally (muxed in enlarge.v)
     input  wire       wr_fill,
-    input  wire       adv_r0,           // advances[5]: 4-row Y samples arrive aligned
+    input  wire       adv_r0,           // advances[10]: 5 clocks after the 4-row Y samples
     input  wire       adv_yc,           // advances[13] unregistered
     input  wire       adv_fa,           // advances[18] unregistered
     input  wire [9:0] col_span,         // col_end - col_start
@@ -30,13 +30,6 @@ module raisr_3x (
     output reg  [7:0] y_out
 );
     // ------------------------------------------------------------ helpers (0 DSP)
-    function [7:0] adiff8(input [7:0] a, input [7:0] b);
-        reg [8:0] pq;
-        begin
-            pq = {1'b0, a} - {1'b0, b};
-            adiff8 = pq[8] ? (b - a) : pq[7:0];
-        end
-    endfunction
 
     function [7:0] max2_8(input [7:0] a, input [7:0] b);
         max2_8 = (a >= b) ? a : b;
@@ -58,29 +51,6 @@ module raisr_3x (
             endcase
             corner_csd = code[2] ? (-$signed(mag)) : $signed(mag);
         end
-    endfunction
-
-    // 17-entry LUT: v*v for v in [0..16] -> [0..256] (0 DSP)
-    function [8:0] sq4(input [4:0] v);
-        case (v)
-            5'd0:    sq4 = 9'd0;
-            5'd1:    sq4 = 9'd1;
-            5'd2:    sq4 = 9'd4;
-            5'd3:    sq4 = 9'd9;
-            5'd4:    sq4 = 9'd16;
-            5'd5:    sq4 = 9'd25;
-            5'd6:    sq4 = 9'd36;
-            5'd7:    sq4 = 9'd49;
-            5'd8:    sq4 = 9'd64;
-            5'd9:    sq4 = 9'd81;
-            5'd10:   sq4 = 9'd100;
-            5'd11:   sq4 = 9'd121;
-            5'd12:   sq4 = 9'd144;
-            5'd13:   sq4 = 9'd169;
-            5'd14:   sq4 = 9'd196;
-            5'd15:   sq4 = 9'd225;
-            default: sq4 = 9'd256;
-        endcase
     endfunction
 
     // Local fanout-capped copies of adv_yc, adv_fa, and col_span
@@ -113,12 +83,24 @@ module raisr_3x (
         adv_fa_2   <= !wr_fill && adv_fa && fa_load_next;
     end
 
-    // ------------------------------------------------------------ Section 1: 0-DSP gradient & coherence (adv_r0 -> adv_yc)
+    // ------------------------------------------------------------ Section 1: 0-DSP gradients (adv_r0 -> adv_yc)
     reg [31:0] w0, w1, w2;
     reg        first_r0, in_col_last, in_col_done;
     reg [9:0]  in_col_cnt;
 
-    wire [31:0] cur_in = {y_m1, y_0, y_1, y_2};
+    // The samples wait 5 clocks here, before the window: the same wait behind it would also need the gradients' bits.
+    reg [31:0] in_d1 /* synthesis syn_srlstyle = "registers" */;
+    reg [31:0] in_d2 /* synthesis syn_srlstyle = "registers" */;
+    reg [31:0] in_d3 /* synthesis syn_srlstyle = "registers" */;
+    reg [31:0] in_d4 /* synthesis syn_srlstyle = "registers" */;
+    reg [31:0] cur_in /* synthesis syn_srlstyle = "registers" */;
+    always @(posedge clk) begin
+        in_d1  <= {y_m1, y_0, y_1, y_2};
+        in_d2  <= in_d1;
+        in_d3  <= in_d2;
+        in_d4  <= in_d3;
+        cur_in <= in_d4;
+    end
     always @(posedge clk) begin
         if (wr_fill) begin
             first_r0    <= 1'b1;
@@ -157,145 +139,45 @@ module raisr_3x (
 
     reg [31:0] ys_p0 /* synthesis syn_srlstyle = "registers" */;
     reg [31:0] ys_p1 /* synthesis syn_srlstyle = "registers" */;
-    reg [31:0] ys_p2 /* synthesis syn_srlstyle = "registers" */;
-    reg [31:0] ys_p3 /* synthesis syn_srlstyle = "registers" */;
-    reg [31:0] ys_p4 /* synthesis syn_srlstyle = "registers" */;
-    reg [31:0] ys_p5 /* synthesis syn_srlstyle = "registers" */;
-    reg [31:0] ys_p6 /* synthesis syn_srlstyle = "registers" */;
-    reg [85:0] bundle_s8;
+    reg [67:0] bundle_s8;
 
     wire signed [8:0] gx_s8  [0:1];
     wire signed [8:0] gy_s8  [0:1];
-    wire [8:0]        len_s8 [0:1];
-    reg  [8:0]        len_s7 [0:1];
 
     genvar ri;
     generate
         for (ri = 0; ri < 2; ri = ri + 1) begin : grad_row
-            wire [7:0] c_val = (ri == 0) ? w1[23:16] : w1[15:8];
             wire [7:0] w_val = (ri == 0) ? w0[23:16] : w0[15:8];
             wire [7:0] e_val = (ri == 0) ? w2[23:16] : w2[15:8];
             wire [7:0] n_val = (ri == 0) ? w1[31:24] : w1[23:16];
             wire [7:0] s_val = (ri == 0) ? w1[15:8]  : w1[7:0];
 
             reg signed [8:0] gx_1, gy_1;
-            reg [7:0] dec_1, dcw_1, dsc_1, dcn_1;
-            reg [8:0] agx_2, agy_2;
-            reg [7:0] ax_2, ay_2;
-            reg [9:0] rx_3, rx_4, rx_5, rx_6;
-            reg [7:0] dx_3, dx_4, dx_5, dx_6;
-            reg [4:0] qx_3, qx_4, qx_5, qx_6;
-            reg       zx_3, fx_3, zx_4, fx_4, zx_5, fx_5, zx_6, fx_6;
-            reg [9:0] ry_3, ry_4, ry_5, ry_6;
-            reg [7:0] dy_3, dy_4, dy_5, dy_6;
-            reg [4:0] qy_3, qy_4, qy_5, qy_6;
-            reg       zy_3, fy_3, zy_4, fy_4, zy_5, fy_5, zy_6, fy_6;
 
             reg [8:0] gx_p0 /* synthesis syn_srlstyle = "registers" */;
-            reg [8:0] gx_p1 /* synthesis syn_srlstyle = "registers" */;
-            reg [8:0] gx_p2 /* synthesis syn_srlstyle = "registers" */;
-            reg [8:0] gx_p3 /* synthesis syn_srlstyle = "registers" */;
-            reg [8:0] gx_p4 /* synthesis syn_srlstyle = "registers" */;
-            reg [8:0] gx_p5 /* synthesis syn_srlstyle = "registers" */;
             reg [8:0] gy_p0 /* synthesis syn_srlstyle = "registers" */;
-            reg [8:0] gy_p1 /* synthesis syn_srlstyle = "registers" */;
-            reg [8:0] gy_p2 /* synthesis syn_srlstyle = "registers" */;
-            reg [8:0] gy_p3 /* synthesis syn_srlstyle = "registers" */;
-            reg [8:0] gy_p4 /* synthesis syn_srlstyle = "registers" */;
-            reg [8:0] gy_p5 /* synthesis syn_srlstyle = "registers" */;
-
-            wire [9:0] rx_sh1 = {1'b0, agx_2} << 1;
-            wire [9:0] ry_sh1 = {1'b0, agy_2} << 1;
-            wire       gx_b3  = rx_sh1 >= {2'd0, ax_2};
-            wire       gy_b3  = ry_sh1 >= {2'd0, ay_2};
-            wire [9:0] rx2_sh = rx_3 << 1;
-            wire [9:0] ry2_sh = ry_3 << 1;
-            wire       gx_b2  = rx2_sh >= {2'd0, dx_3};
-            wire       gy_b2  = ry2_sh >= {2'd0, dy_3};
-            wire [9:0] rx3_sh = rx_4 << 1;
-            wire [9:0] ry3_sh = ry_4 << 1;
-            wire       gx_b1  = rx3_sh >= {2'd0, dx_4};
-            wire       gy_b1  = ry3_sh >= {2'd0, dy_4};
-            wire [9:0] rx4_sh = rx_5 << 1;
-            wire [9:0] ry4_sh = ry_5 << 1;
-            wire       gx_b0  = rx4_sh >= {2'd0, dx_5};
-            wire       gy_b0  = ry4_sh >= {2'd0, dy_5};
-            wire [4:0] lx_fin = zx_6 ? 5'd0 : fx_6 ? 5'd16 : qx_6;
-            wire [4:0] ly_fin = zy_6 ? 5'd0 : fy_6 ? 5'd16 : qy_6;
-            wire [9:0] lsum   = {1'b0, sq4(lx_fin)} + {1'b0, sq4(ly_fin)};
 
             always @(posedge clk) begin
                 gx_1  <= $signed({1'b0, e_val}) - $signed({1'b0, w_val});
                 gy_1  <= $signed({1'b0, s_val}) - $signed({1'b0, n_val});
-                dec_1 <= adiff8(e_val, c_val);
-                dcw_1 <= adiff8(c_val, w_val);
-                dsc_1 <= adiff8(s_val, c_val);
-                dcn_1 <= adiff8(c_val, n_val);
 
-                agx_2 <= gx_1[8] ? (-gx_1) : gx_1;
-                agy_2 <= gy_1[8] ? (-gy_1) : gy_1;
-                ax_2  <= max2_8(dec_1, dcw_1);
-                ay_2  <= max2_8(dsc_1, dcn_1);
-
-                zx_3 <= (ax_2 == 8'd0);
-                fx_3 <= (ax_2 != 8'd0) && (agx_2 >= {1'b0, ax_2});
-                dx_3 <= ax_2;
-                qx_3 <= gx_b3 ? 5'd8 : 5'd0;
-                rx_3 <= gx_b3 ? (rx_sh1 - {2'd0, ax_2}) : rx_sh1;
-                zy_3 <= (ay_2 == 8'd0);
-                fy_3 <= (ay_2 != 8'd0) && (agy_2 >= {1'b0, ay_2});
-                dy_3 <= ay_2;
-                qy_3 <= gy_b3 ? 5'd8 : 5'd0;
-                ry_3 <= gy_b3 ? (ry_sh1 - {2'd0, ay_2}) : ry_sh1;
-
-                zx_4 <= zx_3; fx_4 <= fx_3; dx_4 <= dx_3;
-                qx_4 <= gx_b2 ? (qx_3 | 5'd4) : qx_3;
-                rx_4 <= gx_b2 ? (rx2_sh - {2'd0, dx_3}) : rx2_sh;
-                zy_4 <= zy_3; fy_4 <= fy_3; dy_4 <= dy_3;
-                qy_4 <= gy_b2 ? (qy_3 | 5'd4) : qy_3;
-                ry_4 <= gy_b2 ? (ry2_sh - {2'd0, dy_3}) : ry2_sh;
-
-                zx_5 <= zx_4; fx_5 <= fx_4; dx_5 <= dx_4;
-                qx_5 <= gx_b1 ? (qx_4 | 5'd2) : qx_4;
-                rx_5 <= gx_b1 ? (rx3_sh - {2'd0, dx_4}) : rx3_sh;
-                zy_5 <= zy_4; fy_5 <= fy_4; dy_5 <= dy_4;
-                qy_5 <= gy_b1 ? (qy_4 | 5'd2) : qy_4;
-                ry_5 <= gy_b1 ? (ry3_sh - {2'd0, dy_4}) : ry3_sh;
-
-                zx_6 <= zx_5; fx_6 <= fx_5; dx_6 <= dx_5;
-                qx_6 <= gx_b0 ? (qx_5 | 5'd1) : qx_5;
-                rx_6 <= gx_b0 ? (rx4_sh - {2'd0, dx_5}) : rx4_sh;
-                zy_6 <= zy_5; fy_6 <= fy_5; dy_6 <= dy_5;
-                qy_6 <= gy_b0 ? (qy_5 | 5'd1) : qy_5;
-                ry_6 <= gy_b0 ? (ry4_sh - {2'd0, dy_5}) : ry4_sh;
-
-                len_s7[ri] <= lsum[9] ? 9'd256 : lsum[8:0];
-
-                gx_p0 <= gx_1;  gx_p1 <= gx_p0; gx_p2 <= gx_p1; gx_p3 <= gx_p2;
-                gx_p4 <= gx_p3; gx_p5 <= gx_p4;
-                gy_p0 <= gy_1;  gy_p1 <= gy_p0; gy_p2 <= gy_p1; gy_p3 <= gy_p2;
-                gy_p4 <= gy_p3; gy_p5 <= gy_p4;
+                gx_p0 <= gx_1;
+                gy_p0 <= gy_1;
             end
 
-            assign gx_s8[ri]  = gx_p5;
-            assign gy_s8[ri]  = gy_p5;
-            assign len_s8[ri] = len_s7[ri];
+            assign gx_s8[ri]  = gx_p0;
+            assign gy_s8[ri]  = gy_p0;
         end
     endgenerate
 
     always @(posedge clk) begin
         ys_p0 <= w1;
         ys_p1 <= ys_p0;
-        ys_p2 <= ys_p1;
-        ys_p3 <= ys_p2;
-        ys_p4 <= ys_p3;
-        ys_p5 <= ys_p4;
-        ys_p6 <= ys_p5;
-        bundle_s8 <= {ys_p6, gx_s8[0], gy_s8[0], len_s8[0], gx_s8[1], gy_s8[1], len_s8[1]};
+        bundle_s8 <= {ys_p1, gx_s8[0], gy_s8[0], gx_s8[1], gy_s8[1]};
     end
 
     // ------------------------------------------------------------ Section 2: Column alignment FIFO (adv_yc -> adv_fa)
-    // The load enables and selects below are flip-flops, so that no logic stands before the 86-bit banks:
+    // The load enables and selects below are flip-flops, so that no logic stands before the 68-bit banks:
     // yc_two is 1 from the third column of a line on; adv_fa_m1..2 are only set when their cell really loads
     // (three columns or fewer left to wait), and fa_is2_* tells the last fill load from a normal shift.
     reg        r_yc_seen;
@@ -307,14 +189,14 @@ module raisr_3x (
     reg        fa_is2_0     /* synthesis syn_preserve = 1 */;
     reg        fa_is2_1     /* synthesis syn_preserve = 1 */;
     reg [2:0]  r_fa_fill;
-    reg [85:0] col_q0, col_q1, col_q2, col_q3, col_q4;
-    reg [85:0] cand_d1 /* synthesis syn_srlstyle = "registers" */;
-    reg [85:0] cand_d2 /* synthesis syn_srlstyle = "registers" */;
-    reg [85:0] cand_d3 /* synthesis syn_srlstyle = "registers" */;
-    reg [85:0] cand_d4 /* synthesis syn_srlstyle = "registers" */;
-    reg [85:0] cell_m1, cell_0, cell_1, cell_2;
+    reg [67:0] col_q0, col_q1, col_q2, col_q3, col_q4;
+    reg [67:0] cand_d1 /* synthesis syn_srlstyle = "registers" */;
+    reg [67:0] cand_d2 /* synthesis syn_srlstyle = "registers" */;
+    reg [67:0] cand_d3 /* synthesis syn_srlstyle = "registers" */;
+    reg [67:0] cand_d4 /* synthesis syn_srlstyle = "registers" */;
+    reg [67:0] cell_m1, cell_0, cell_1, cell_2;
     reg [31:0] cm1_y_d1, c0_y_d1, c1_y_d1, c2_y_d1;
-    reg [53:0] c0_g_d1, c1_g_d1;
+    reg [35:0] c0_g_d1, c1_g_d1;
 
     assign fa_load_next = (r_fa_fill <= 3'd2) || (r_fa_fill == 3'd3 && adv_fa_c);
     wire fa_is2_next = (r_fa_fill == 3'd2 && !adv_fa_c) || (r_fa_fill == 3'd3 && adv_fa_c);
@@ -357,12 +239,12 @@ module raisr_3x (
         if (adv_fa_1)  cell_1  <= fa_is2_1  ? cand_d4 : cell_2;
         if (adv_fa_2)  cell_2  <= cand_d4;
 
-        cm1_y_d1 <= cell_m1[85:54];
-        c0_y_d1  <= cell_0[85:54];
-        c1_y_d1  <= cell_1[85:54];
-        c2_y_d1  <= cell_2[85:54];
-        c0_g_d1  <= cell_0[53:0];
-        c1_g_d1  <= cell_1[53:0];
+        cm1_y_d1 <= cell_m1[67:36];
+        c0_y_d1  <= cell_0[67:36];
+        c1_y_d1  <= cell_1[67:36];
+        c2_y_d1  <= cell_2[67:36];
+        c0_g_d1  <= cell_0[35:0];
+        c1_g_d1  <= cell_1[35:0];
     end
 
     // ------------------------------------------------------------ Section 3: R1a..R12 (19 clocks from c_d1)
@@ -540,20 +422,16 @@ module raisr_3x (
     wire [2:0] fcx_eff = sh_x_c ? 3'd6 : fcx_in;
     wire [2:0] fcy_eff = fcy_in;
 
-    wire signed [10:0] ha_in [0:5];
-    wire signed [10:0] hb_in [0:5];
-    assign ha_in[0] = {{2{c0_g_d1[53]}}, c0_g_d1[53:45]};
-    assign hb_in[0] = {{2{c1_g_d1[53]}}, c1_g_d1[53:45]};
-    assign ha_in[1] = {{2{c0_g_d1[44]}}, c0_g_d1[44:36]};
-    assign hb_in[1] = {{2{c1_g_d1[44]}}, c1_g_d1[44:36]};
-    assign ha_in[2] = {2'b00, c0_g_d1[35:27]};
-    assign hb_in[2] = {2'b00, c1_g_d1[35:27]};
-    assign ha_in[3] = {{2{c0_g_d1[26]}}, c0_g_d1[26:18]};
-    assign hb_in[3] = {{2{c1_g_d1[26]}}, c1_g_d1[26:18]};
-    assign ha_in[4] = {{2{c0_g_d1[17]}}, c0_g_d1[17:9]};
-    assign hb_in[4] = {{2{c1_g_d1[17]}}, c1_g_d1[17:9]};
-    assign ha_in[5] = {2'b00, c0_g_d1[8:0]};
-    assign hb_in[5] = {2'b00, c1_g_d1[8:0]};
+    wire signed [10:0] ha_in [0:3];
+    wire signed [10:0] hb_in [0:3];
+    assign ha_in[0] = {{2{c0_g_d1[35]}}, c0_g_d1[35:27]};
+    assign hb_in[0] = {{2{c1_g_d1[35]}}, c1_g_d1[35:27]};
+    assign ha_in[1] = {{2{c0_g_d1[26]}}, c0_g_d1[26:18]};
+    assign hb_in[1] = {{2{c1_g_d1[26]}}, c1_g_d1[26:18]};
+    assign ha_in[2] = {{2{c0_g_d1[17]}}, c0_g_d1[17:9]};
+    assign hb_in[2] = {{2{c1_g_d1[17]}}, c1_g_d1[17:9]};
+    assign ha_in[3] = {{2{c0_g_d1[8]}}, c0_g_d1[8:0]};
+    assign hb_in[3] = {{2{c1_g_d1[8]}}, c1_g_d1[8:0]};
 
     reg [2:0] fcy_p0 /* synthesis syn_srlstyle = "registers" */;
     reg [2:0] fcy_p1 /* synthesis syn_srlstyle = "registers" */;
@@ -567,11 +445,11 @@ module raisr_3x (
     reg [2:0] pidx_p3 /* synthesis syn_srlstyle = "registers" */;
     reg [2:0] pidx_p4 /* synthesis syn_srlstyle = "registers" */;
 
-    // R1a..R1b: 6 x 2-clock horizontal shift blends
-    wire signed [10:0] h_out [0:5];
+    // R1a..R1b: 4 x 2-clock horizontal shift blends
+    wire signed [10:0] h_out [0:3];
     genvar hbi;
     generate
-        for (hbi = 0; hbi < 6; hbi = hbi + 1) begin : h_blend
+        for (hbi = 0; hbi < 4; hbi = hbi + 1) begin : h_blend
             reg signed [10:0] b0, out_r;
             reg signed [11:0] d;
             reg               sh_half, sh_qtr;
@@ -590,20 +468,20 @@ module raisr_3x (
         end
     endgenerate
 
-    // R2a..R2b: 3 x 2-clock vertical shift blends {dx, dy, ln}
-    wire signed [10:0] v_out [0:2];
+    // R2a..R2b: 2 x 2-clock vertical shift blends {dx, dy}
+    wire signed [10:0] v_out [0:1];
     genvar vbi;
     generate
-        for (vbi = 0; vbi < 3; vbi = vbi + 1) begin : v_blend
+        for (vbi = 0; vbi < 2; vbi = vbi + 1) begin : v_blend
             reg signed [10:0] b0, out_r;
             reg signed [11:0] d;
             reg               sh_half, sh_qtr;
             always @(posedge clk) begin
-                b0      <= (fcy_p1 <= 3'd3) ? h_out[vbi] : h_out[vbi + 3];
+                b0      <= (fcy_p1 <= 3'd3) ? h_out[vbi] : h_out[vbi + 2];
                 d       <= (fcy_p1 == 3'd1 || fcy_p1 == 3'd2 || fcy_p1 == 3'd3)
-                         ? ($signed({h_out[vbi + 3][10], h_out[vbi + 3]}) - $signed({h_out[vbi][10], h_out[vbi]}))
+                         ? ($signed({h_out[vbi + 2][10], h_out[vbi + 2]}) - $signed({h_out[vbi][10], h_out[vbi]}))
                          : (fcy_p1 == 3'd4 || fcy_p1 == 3'd5)
-                         ? ($signed({h_out[vbi][10], h_out[vbi]}) - $signed({h_out[vbi + 3][10], h_out[vbi + 3]}))
+                         ? ($signed({h_out[vbi][10], h_out[vbi]}) - $signed({h_out[vbi + 2][10], h_out[vbi + 2]}))
                          : 12'sd0;
                 sh_half <= (fcy_p1 == 3'd3);
                 sh_qtr  <= (fcy_p1 == 3'd1 || fcy_p1 == 3'd2 || fcy_p1 == 3'd4 || fcy_p1 == 3'd5);
@@ -615,7 +493,6 @@ module raisr_3x (
 
     // R2_d4 (edge 5): apply D4 transform to blended (dx, dy)
     reg signed [10:0] dx_d4, dy_d4;
-    reg [8:0]         ln_d4;
     wire signed [10:0] dx_fx_w = d4_p3[2] ? (-v_out[0]) : v_out[0];
     wire signed [10:0] dy_fy_w = d4_p3[1] ? (-v_out[1]) : v_out[1];
 
@@ -646,11 +523,9 @@ module raisr_3x (
     // R3a..R4b classifier
     reg [10:0] ax_3a, ay_3a;
     reg        neg_x_3a, zgrad_3a;
-    reg [1:0]  lbin_3a;
     reg [2:0]  pidx_3a;
     reg [10:0] mx_3, mn_3;
     reg        neg_x_3, swap_3, zgrad_3;
-    reg [1:0]  lbin_3;
     reg [2:0]  pidx_3;
     reg [10:0] mn_4a, t0_4a, t1_4a, t2_4a;
     reg        neg_x_4a, swap_4a, zgrad_4a;
@@ -721,7 +596,7 @@ module raisr_3x (
 
     wire [18:0] mx_e  = {8'd0, mx_3};
     wire [18:0] t0_w  = (mx_e << 4) + (mx_e << 3) + mx_e;
-    wire [18:0] t1_w  = (mx_e << 6) + (mx_e << 3) + (mx_e << 2) + (mx_e << 1);
+    wire [18:0] t1_w  = (mx_e << 6) + (mx_e << 4) - (mx_e << 1);
     wire [18:0] t2_w  = (mx_e << 7) + (mx_e << 3) + mx_e;
     wire        c0_w  = (mn_4a > t0_4a);
     wire        c1_w  = (mn_4a > t1_4a);
@@ -780,14 +655,12 @@ module raisr_3x (
         // R2_d4: D4 transform on blended gradients
         dx_d4 <= d4_p3[0] ? dy_fy_w : dx_fx_w;
         dy_d4 <= d4_p3[0] ? dx_fx_w : dy_fy_w;
-        ln_d4 <= v_out[2][10] ? 9'd0 : v_out[2][8:0];
 
         // R3a
         ax_3a    <= ax_abs_w;
         ay_3a    <= ay_abs_w;
         neg_x_3a <= neg_x_w;
         zgrad_3a <= (dx_d4 == 11'sd0) && (dy_d4 == 11'sd0);
-        lbin_3a  <= (ln_d4 < 9'd128) ? 2'd0 : (ln_d4 < 9'd182) ? 2'd1 : (ln_d4 < 9'd222) ? 2'd2 : 2'd3;
         pidx_3a  <= pidx_p4;
 
         // R3b
@@ -796,7 +669,6 @@ module raisr_3x (
         swap_3  <= swap_b;
         neg_x_3 <= neg_x_3a;
         zgrad_3 <= zgrad_3a;
-        lbin_3  <= lbin_3a;
         pidx_3  <= pidx_3a;
 
         // R4a
@@ -807,7 +679,7 @@ module raisr_3x (
         neg_x_4a <= neg_x_3;
         swap_4a  <= swap_3;
         zgrad_4a <= zgrad_3;
-        lbin_4a  <= lbin_3;
+        lbin_4a  <= (|mx_3[10:5]) ? 2'd3 : (|mx_3[4:3]) ? 2'd2 : mx_3[2] ? 2'd1 : 2'd0;  // 32, 8, 4
         pidx_4a  <= pidx_3;
 
         // R4b (replicated per pROM for clean Rev A & Rev B placement)

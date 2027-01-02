@@ -6,22 +6,21 @@
 Packs the (8, 16, 4, 12) signed int8 weights + (8, 16, 4, 4) 3-bit signed power-of-2
 CSD corner codes ({0:+0, 1:+2, 2:+4, 3:+8, 5:-2, 6:-4, 7:-8}) into 3 synchronous 512x36
 block ROM modules (3 pROM BSRAMs on Gowin GW5A-25), addressed by
-`{phase_idx[2:0], angle_bin[3:0], len2_bin[1:0]}`.
+`{phase_idx[2:0], angle_bin[3:0], strength_bin[1:0]}`.
+
+Usage: python tools/raisr_rom.py TABLES.npz   (the trained tables)
 """
 
+import sys
 from pathlib import Path
 import numpy as np
 
-NPZ_PATH = Path(
-    r"C:\Users\llefe\.gemini\antigravity\brain\46849a55-bd94-410c-8c03-72e237a9c3f1"
-    r"\scratch\wave3_research\wave3_rom_tables.npz"
-)
 OUT_PATH = Path(__file__).resolve().parent.parent / "src" / "raisr_rom.v"
 CORNER_CODE_TO_VAL = np.array([0, 2, 4, 8, 0, -2, -4, -8], dtype=np.int32)
 
 
 def main() -> None:
-    with np.load(NPZ_PATH, allow_pickle=False) as d:
+    with np.load(sys.argv[1], allow_pickle=False) as d:
         w12 = d["w12_lut"]
         w4 = d["w4_lut"]
         c_codes = d["corner_codes"]
@@ -62,7 +61,7 @@ def main() -> None:
         f"// Wave III D4-folded 8-phase (Set {pset_name}, blend={blend_mode}) 16-tap 4x4 RAISR weights.\n"
         "// 512 x (12 signed int8 + 4 x 3-bit CSD corner shifts) packed in 3 x 512x36 pROMs (sum == 128).\n"
         "// [31:0] = 4 x int8 taps; {rom2[35:32],rom1[35:32],rom0[35:32]} = {c3,c2,c1,c0} (3b each).\n"
-        "// Address: {phase_idx[2:0], angle_bin[3:0], len2_bin[1:0]}.\n\n"
+        "// Address: {phase_idx[2:0], angle_bin[3:0], strength_bin[1:0]}.\n\n"
     )
 
     chunks = [header]

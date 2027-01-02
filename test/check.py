@@ -371,7 +371,7 @@ for first in tops:
         elif is_ela:
             bars_mean = float(gap[:H_ACT // 4].mean())
             check(bars_mean < 2.0 and gap.mean() < 8.0,
-                  f"5-dir ELA matches field (bars_mean {bars_mean:.2f}, full_mean {gap.mean():.2f}, max {gap.max():.1f})")
+                  f"3-dir ELA matches field (bars_mean {bars_mean:.2f}, full_mean {gap.mean():.2f}, max {gap.max():.1f})")
         else:
             check(gap.max() <= 5, f"every point as expected, within {gap.max():.1f} of 255 (mean {gap.mean():.2f})")
         continue

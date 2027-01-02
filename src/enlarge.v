@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: CERN-OHL-S-2.0
 // Source: https://github.com/SpiLiam/OpenCubeHDMI
 // 720 points by 576, 480, 288 or 240 rows to 720p (4:3/16:9), 1080p (4:3/16:9), or 1440p (4:3/16:9 AVI).
-// Features: 12x 1024x16 SDPB line buffers per half (24 BSRAMs total), windowed 5-direction virtual-midline
+// Features: 12x 1024x16 SDPB line buffers per half (24 BSRAMs total), windowed 3-direction virtual-midline
 // ELA deinterlacing (0 extra DSP/BSRAM), CRISP mode (4-tap Catmull-Rom chroma + halo-free adaptive Y),
 // 9-bit BT.601 Full/TV-Limited RGB matrix, phase-locked bloom-preserving CRT scanlines, and BARS/GRID test patterns.
 module enlarge #(
@@ -20,7 +20,7 @@ module enlarge #(
     input  wire [1:0]  edge_mode,       // 0: SHARP, 1: SMOOTH, 2: CRISP
     input  wire [1:0]  scan_mode,       // 0: OFF, 1: LOW, 2: MED, 3: HIGH
     input  wire [2:0]  mask_mode,       // 0: OFF, 1: GRILLE, 2: SLOT, 3: SHADOW, 4: RGB 3PX, 5: LCD GRID
-    input  wire        deint_ela,       // 0: BOB, 1: 5-dir windowed ELA (480i/576i)
+    input  wire        deint_ela,       // 0: BOB, 1: 3-dir windowed ELA (480i/576i)
     input  wire        tv_range,        // 0: Full 0-255, 1: TV Limited 16-235
     input  wire        bt709,           // 0: BT.601, 1: BT.709 color matrix
     input  wire [2:0]  color_prof,      // 0: OFF, 1: CRT2.4, 2: 9300K, 3: WARM, 4: GBA, 5: BOOST, 6: VIVID, 7: DMG
@@ -454,7 +454,7 @@ module enlarge #(
                 : 3'd6;
     end
 
-    // ------------------------------------------------------------ read two rows, 5-dir ELA, mix them
+    // ------------------------------------------------------------ read two rows, 3-dir ELA, mix them
     reg [9:0]  column_e /* synthesis syn_preserve = 1 */;
     reg [9:0]  column_o /* synthesis syn_preserve = 1 */;
     reg        col_e_719, col_o_719;
@@ -479,7 +479,7 @@ module enlarge #(
     reg  [15:0] a3, b3;
     reg  [7:0]  a3_d1, b3_d1, a3_out, b3_out;
 
-    // 5-pixel horizontal shift window for windowed 5-direction virtual-midline ELA
+    // 5-pixel horizontal shift window for windowed 3-direction virtual-midline ELA
     reg [7:0] u_w0, u_w1, u_w2, u_w3, u_w4;
     reg [7:0] l_w0, l_w1, l_w2, l_w3, l_w4;
     reg [7:0] ac_w0, ac_w1, ac_w2, bc_w0, bc_w1, bc_w2;
@@ -918,7 +918,7 @@ module enlarge #(
     wire [2:0] fcx_pre = fcx_pipe[19];
     wire [7:0] raisr_y;
     raisr_3x u_raisr (
-        clk, raisr_en_r, wr_fill, advances[5], advances[13], advances[18], col_span_r,
+        clk, raisr_en_r, wr_fill, advances[10], advances[13], advances[18], col_span_r,
         r_ym1_w, r_y0_w, r_y1_w, r_y2_w, fcy_out, fcx_out, fcx_pre, raisr_y
     );
 

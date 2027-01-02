@@ -3,7 +3,7 @@
 // Source: https://github.com/SpiLiam/OpenCubeHDMI
 // From the wires of the console to the three HDMI words and clock word.
 // Supports 1280x720 (half=1, 148.35 MHz), 1920x1080 (148.35 MHz), and 1920x1440 (178.02 MHz),
-// with atomic toggle CDC, 16:9 widescreen, CRISP (with RGB565 dither coring), 5-dir ELA,
+// with atomic toggle CDC, 16:9 widescreen, CRISP (with RGB565 dither coring), 3-dir ELA,
 // bloom-preserving CRT scanlines & phosphor masks (0..5), 1D color LUTs (0..7), zoom/crop (0..4),
 // Full/TV-Limited RGB, BT.601/BT.709, BARS/GRID/PLUGE/CHECK, 32/48 kHz auto-detect Audio Pro
 // (route/gain/soft-clip/VU), SPD & ALLM HDMI InfoFrames, 2-page GameCube OSD + toast HUD,
