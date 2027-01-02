@@ -89,10 +89,11 @@ module pad #(
                     // 100 us idle high: end of Joybus transaction.
                     in_pkt <= 1'b0;
                     bits   <= 7'd0;
-                    if (bits_final == 7'd90 && question == 8'h41 && !answer[15] && !answer[14] && answer[7]) begin
+                    if (bits_final == 7'd90 && question == 8'h41 && poll_mode[7:5] == 3'b100) begin
                         // Snoop 0x41 Origin response to auto-calibrate drifted/worn analog sticks.
-                        if (stick_x >= 8'd96 && stick_x <= 8'd160) center_x <= stick_x;
-                        if (stick_y >= 8'd96 && stick_y <= 8'd160) center_y <= stick_y;
+                        // One byte asked, not three: the same 90 bits, but the answer starts 16 bits earlier.
+                        if (answer[15:8] >= 8'd96 && answer[15:8] <= 8'd160) center_x <= answer[15:8];
+                        if (answer[7:0]  >= 8'd96 && answer[7:0]  <= 8'd160) center_y <= answer[7:0];
                         calibrated <= 1'b1;
                         idle_cnt   <= 25'd0;
                     end else if (bits_final == 7'd90 && question == 8'h40 && poll_mode <= 8'h04

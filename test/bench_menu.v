@@ -63,6 +63,20 @@ module bench_menu;
         end
     endtask
 
+    // The real question: one byte and a stop bit, then the ten bytes of the answer
+    task send_origin(input [15:0] btns, input [7:0] sx, input [7:0] sy);
+        integer i;
+        reg [79:0] ans;
+        begin
+            ans = {btns, sx, sy, 48'h808000000000};
+            for (i = 7; i >= 0; i = i - 1) send_bit_skew(8'h41 >> i, 54, 162);
+            send_bit_skew(1'b1, 54, 162);
+            for (i = 79; i >= 0; i = i - 1) send_bit_skew(ans[i], 54, 162);
+            send_bit_skew(1'b1, 54, 162);
+            repeat (6000) @(posedge clk);
+        end
+    endtask
+
     task send_poll_full(input [15:0] btns, input [7:0] sx, input [7:0] sy,
                         input integer t_short, input integer t_long, input integer turn_gap);
         send_joybus(24'h400300, btns | 16'h0080, sx, sy, t_short, t_long, turn_gap);
@@ -207,7 +221,7 @@ module bench_menu;
         check(pad_seen == 1'b0 && dut.buttons == 16'd0, "Disconnect watchdog clears buttons & pad_seen");
 
         // 5. 0x41 Origin stick-drift auto-calibration + analog stick navigation
-        send_joybus(24'h410000, 16'h0080, 8'd128, 8'd148, 54, 162, 0);
+        send_origin(16'h0080, 8'd128, 8'd148);
         send_stick(8'd128, 8'd196);
         check(line == 4'd9, "0x41 Origin stick drift neutral (center=148, y=196)");
         send_stick(8'd128, 8'd210); send_stick(8'd128, 8'd148);
@@ -261,7 +275,7 @@ module bench_menu;
         send_poll(16'h0004); send_poll(16'h0000); // line 8 SAVE
         send_poll(16'h0100); send_poll(16'h0000); // trigger Flash save
         check(preset == 3'd0 && color_prof == 3'd2 && zoom_mode == 3'd1 && bt709 == 1'b1 && aud_route == 2'd1
-              && aud_gain == 3'd1 && i2s_delay == 1'b1 && auto_prof == 1'b1 && saw_save_req && flash_saved,
+              && aud_gain == 3'd1 && i2s_delay == 1'b1 && auto_prof == 1'b1 && saw_save_req && !flash_saved,
               "Page 1 manual tweak resets CUSTOM + controls COLOR/ZOOM/MATRIX/AUDIO/GAIN/I2S/AUTO_PROF/SAVE");
         send_poll(16'h0020); send_poll(16'h0000); // R toggles back to Page 0
         check(page == 1'b0 && line == 4'd0, "R toggles Page 1 back to Page 0 line 0");

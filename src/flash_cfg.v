@@ -89,6 +89,7 @@ module flash_cfg (
     reg [2:0]  cmd_step; // 0..4 for cmd + 24-bit addr (+ read dummy)
     reg        need_prog_after_erase;
     reg        save_pend;
+    reg [25:0] waited;                  // since the save began: a memory that does not answer must not hold us for ever
 
     wire [11:0] scan_base = scan_sec ? SEC1_BASE : SEC0_BASE;
     wire [11:0] cur_base  = cur_sec  ? SEC1_BASE : SEC0_BASE;
@@ -142,6 +143,7 @@ module flash_cfg (
             cur_gen        <= 4'd0;
             next_slot      <= 9'd0;
             save_pend      <= 1'b0;
+            waited         <= 26'd0;
             gap_cnt        <= 4'd0;
             crc_acc        <= 16'hFFFF;
             crc_idx        <= 5'd0;
@@ -151,6 +153,7 @@ module flash_cfg (
                 prog_data <= save_data;
                 save_pend <= 1'b1;
             end
+            waited <= st == ST_IDLE || !boot_done ? 26'd0 : waited + 26'd1;
             case (st)
                 // ---------------- SPI Mode 0 byte shifter (SCLK = clk54/4 = 13.5 MHz)
                 ST_XFER: begin
@@ -389,8 +392,11 @@ module flash_cfg (
                     end else begin
                         cmd_step <= 3'd0;
                         if (rx_byte[0]) begin
-                            // WIP=1: keep polling
+                            // WIP=1: keep polling, up to 0.6 s (0.4 s at most for a sector, says the maker)
                             st <= ST_ER_WAIT;
+                            if (waited[25]) begin      // the next save tries again, still away from the last good record
+                                cs_n <= 1'b1; cur_sec <= !cur_sec; cur_gen <= cur_gen - 4'd1; next_slot <= 9'd256; st <= ST_IDLE;
+                            end
                         end else begin
                             cs_n <= 1'b1;
                             // Sector erased -> build & program record at slot 0
@@ -478,6 +484,7 @@ module flash_cfg (
                         cmd_step <= 3'd0;
                         if (rx_byte[0]) begin
                             st <= ST_PG_WAIT;
+                            if (waited[25]) begin cs_n <= 1'b1; next_slot <= next_slot + 9'd1; st <= ST_IDLE; end  // this place may be half written
                         end else begin
                             cs_n      <= 1'b1;
                             next_slot <= next_slot + 9'd1;

@@ -132,20 +132,20 @@ module bench_uart;
         send_cmd_expect("r", "2", "O");
         send_cmd_expect("m", "5", "O");
         send_cmd_expect("c", "7", "O");
-        send_cmd_expect("z", "4", "O");
+        send_cmd_expect("z", "3", "O");
         send_cmd_expect("g", "3", "O");
         send_cmd_expect("a", "2", "O");
         send_cmd_expect("b", "1", "O");
         send_cmd_expect("i", "1", "O");
         repeat (20) @(posedge clk54);
-        check(res == 2'd2 && mask_mode == 3'd5 && color_prof == 3'd7 && zoom_mode == 3'd4
+        check(res == 2'd2 && mask_mode == 3'd5 && color_prof == 3'd7 && zoom_mode == 3'd3
               && aud_gain == 3'd3 && aud_route == 2'd2 && bt709 == 1'b1 && i2s_delay == 1'b1 && preset == 3'd0,
               "uart setters update all menu outputs and reset preset to CUSTOM");
 
         // 3. Save to flash 's'
         send_cmd_expect("s", 8'd0, "S");
         repeat (10) @(posedge clk54);
-        check(saw_save && flash_saved, "uart 's' pulses flash_save_req and sets flash_saved");
+        check(saw_save && !flash_saved, "uart 's' asks for the save, and does not say yet that it is done");
 
         // 4. Factory reset 'X'
         send_cmd_expect("X", 8'd0, "R");

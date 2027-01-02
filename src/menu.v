@@ -21,7 +21,7 @@ module menu #(
     input  wire        first_tv_range,
     input  wire        first_bt709,
     input  wire [2:0]  first_color_prof, // 0..7
-    input  wire [2:0]  first_zoom,       // 0..4
+    input  wire [2:0]  first_zoom,       // 0..3
     input  wire [1:0]  first_hdmi,       // 0: GAME, 1: ALLM, 2: DVI
     input  wire [2:0]  first_test_pat,   // 0: OFF, 1: BARS, 2: GRID, 3: PLUGE, 4: CHECK
     input  wire [1:0]  first_aud_route,  // 0: STEREO, 1: SWAP, 2: MONO, 3: MUTE
@@ -140,11 +140,14 @@ module menu #(
         else           prof_bucket = 2'd2; // 240p / 288p
     endfunction
 
+    wire [1:0]  bucket   = prof_bucket(last_mode);
     wire [10:0] cur_prof = {edge_r, scan_r, mask_r, deint_r, zoom_r};
     assign flash_save_data = {
         res_r, wide_r, edge_r, scan_r, mask_r, deint_r, tv_r, bt709_r,
         color_r, zoom_r, hdmi_r, pat_r, aroute_r, again_r, i2s_r, auto_prof_r,
-        prof0, prof1, prof2, preset_r, 13'd0
+        auto_prof_r && mode_armed && bucket == 2'd0 ? cur_prof : prof0,     // the profile in use is the settings themselves
+        auto_prof_r && mode_armed && bucket == 2'd1 ? cur_prof : prof1,
+        auto_prof_r && mode_armed && bucket == 2'd2 ? cur_prof : prof2, preset_r, 13'd0
     };
 
     reg  [49:0] prev_cfg;
@@ -189,17 +192,18 @@ module menu #(
         end
     endtask
 
+    // ULTRA without ELA: with it the learned filter is off in 480i and 576i, and the picture is 1.1 dB further from a true one
     task apply_preset(input [2:0] p);
         begin
             preset_r <= p;
             case (p)
                 3'd1: begin edge_r <= 2'd0; scan_r <= 2'd0; mask_r <= 3'd0; deint_r <= 1'b1; tv_r <= 1'b0; bt709_r <= 1'b0; color_r <= 3'd0; zoom_r <= 3'd0; end // HD PURE
-                3'd2: begin edge_r <= 2'd3; scan_r <= 2'd0; mask_r <= 3'd0; deint_r <= 1'b1; tv_r <= 1'b0; bt709_r <= 1'b0; color_r <= 3'd6; zoom_r <= 3'd0; end // HD ULTRA
+                3'd2: begin edge_r <= 2'd3; scan_r <= 2'd0; mask_r <= 3'd0; deint_r <= 1'b0; tv_r <= 1'b0; bt709_r <= 1'b0; color_r <= 3'd6; zoom_r <= 3'd0; end // HD ULTRA
                 3'd3: begin edge_r <= 2'd2; scan_r <= 2'd2; mask_r <= 3'd1; deint_r <= 1'b1; tv_r <= 1'b0; bt709_r <= 1'b0; color_r <= 3'd1; zoom_r <= 3'd0; end // CRT PVM
                 3'd4: begin edge_r <= 2'd1; scan_r <= 2'd1; mask_r <= 3'd2; deint_r <= 1'b1; tv_r <= 1'b0; bt709_r <= 1'b0; color_r <= 3'd3; zoom_r <= 3'd0; end // CRT TV
                 3'd5: begin edge_r <= 2'd0; scan_r <= 2'd3; mask_r <= 3'd4; deint_r <= 1'b1; tv_r <= 1'b0; bt709_r <= 1'b0; color_r <= 3'd1; zoom_r <= 3'd0; end // CRT BVM
-                3'd6: begin edge_r <= 2'd0; scan_r <= 2'd0; mask_r <= 3'd5; deint_r <= 1'b1; tv_r <= 1'b0; bt709_r <= 1'b0; color_r <= 3'd4; zoom_r <= 3'd4; end // GBP LCD
-                3'd7: begin edge_r <= 2'd3; scan_r <= 2'd0; mask_r <= 3'd0; deint_r <= 1'b1; tv_r <= 1'b0; bt709_r <= 1'b0; color_r <= 3'd0; zoom_r <= 3'd0; end // HD RAISR
+                3'd6: begin edge_r <= 2'd0; scan_r <= 2'd0; mask_r <= 3'd5; deint_r <= 1'b1; tv_r <= 1'b0; bt709_r <= 1'b0; color_r <= 3'd4; zoom_r <= 3'd1; end // GBP LCD
+                3'd7: begin edge_r <= 2'd3; scan_r <= 2'd0; mask_r <= 3'd0; deint_r <= 1'b0; tv_r <= 1'b0; bt709_r <= 1'b0; color_r <= 3'd0; zoom_r <= 3'd0; end // HD RAISR
                 default: ;
             endcase
             flash_saved_r <= 1'b0;
@@ -212,7 +216,8 @@ module menu #(
             scan_r  <= p[8:7];
             mask_r  <= p[6:4];
             deint_r <= p[3];
-            zoom_r  <= p[2:0];
+            zoom_r  <= p[2:0] == 3'd4 ? 3'd0 : p[2:0];
+            if (p != cur_prof) preset_r <= 3'd0;
         end
     endtask
 
@@ -286,7 +291,7 @@ module menu #(
                     tv_r        <= flash_load_data[68];
                     bt709_r     <= flash_load_data[67];
                     color_r     <= flash_load_data[66:64];
-                    zoom_r      <= flash_load_data[63:61];
+                    zoom_r      <= flash_load_data[63:61] == 3'd4 ? 3'd0 : flash_load_data[63:61];   // 4 was GBP, now gone
                     hdmi_r      <= flash_load_data[60:59];
                     pat_r       <= flash_load_data[58:56];
                     aroute_r    <= flash_load_data[55:54];
@@ -297,7 +302,8 @@ module menu #(
                     prof1       <= flash_load_data[37:27];
                     prof2       <= flash_load_data[26:16];
                     preset_r    <= flash_load_data[15:13];
-                end
+                end else
+                    flash_save_req <= 1'b1;     // or the settings just left behind would be back at the next start
             end
             if (flash_save_done) flash_saved_r <= 1'b1;
 
@@ -315,6 +321,11 @@ module menu #(
                 if (shown_54) begin
                     mode_armed <= 1'b1;
                     last_mode  <= input_mode;
+                    if (auto_prof_r) case (prof_bucket(input_mode))
+                        2'd0: apply_prof(prof0);
+                        2'd1: apply_prof(prof1);
+                        default: apply_prof(prof2);
+                    endcase
                 end
             end else if (input_mode != last_mode) begin
                 last_mode <= input_mode;
@@ -342,6 +353,7 @@ module menu #(
             // Factory reset via L+R+X+Y+Start held 3 s
             if (rst_combo_done) begin
                 load_defaults;
+                flash_save_req <= 1'b1;
                 open_r <= 1'b0; asking_r <= 1'b0; page_r <= 1'b0;
                 trigger_toast;
             end
@@ -359,7 +371,7 @@ module menu #(
                     "v": begin tv_r    <= uart_cmd_val[0]; preset_r <= 3'd0; end
                     "b": begin bt709_r <= uart_cmd_val[0]; preset_r <= 3'd0; end
                     "c": if (uart_cmd_val <= 4'd7) begin color_r  <= uart_cmd_val[2:0]; preset_r <= 3'd0; end
-                    "z": if (uart_cmd_val <= 4'd4) begin zoom_r   <= uart_cmd_val[2:0]; preset_r <= 3'd0; end
+                    "z": if (uart_cmd_val <= 4'd3) begin zoom_r   <= uart_cmd_val[2:0]; preset_r <= 3'd0; end
                     "q": if (uart_cmd_val >= 4'd1 && uart_cmd_val <= 4'd7) apply_preset(uart_cmd_val[2:0]);
                     "h": if (uart_cmd_val <= 4'd2) hdmi_r   <= uart_cmd_val[1:0];
                     "p": if (uart_cmd_val <= 4'd4) pat_r    <= uart_cmd_val[2:0];
@@ -370,7 +382,7 @@ module menu #(
                         if (!auto_prof_r && uart_cmd_val[0]) begin prof0 <= cur_prof; prof1 <= cur_prof; prof2 <= cur_prof; end
                         auto_prof_r <= uart_cmd_val[0];
                     end
-                    "s": begin flash_save_req <= 1'b1; flash_saved_r <= 1'b1; end
+                    "s": if (!asking_r) flash_save_req <= 1'b1;        // not a resolution that nobody has confirmed
                     "X": load_defaults;
                     default: ;
                 endcase
@@ -405,6 +417,7 @@ module menu #(
                 if (combo_done)               begin open_r <= 1'b0; combo_used <= 1'b1; end
                 else if (page_key_press)      begin page_r <= !page_r; line_r <= 4'd0; flash_saved_r <= 1'b0; end
                 else if (press[UP])           line_r <= line_r == 4'd0 ? 4'd9 : line_r - 4'd1;
+                else if (next && line_r == 4'd9) begin page_r <= !page_r; line_r <= 4'd0; flash_saved_r <= 1'b0; end // no L or R on the board
                 else if (press[DOWN] || next) line_r <= line_r == 4'd9 ? 4'd0 : line_r + 4'd1;
                 else if (press[NO])           open_r <= 1'b0;
                 else if (!page_r) case (line_r)
@@ -453,8 +466,8 @@ module menu #(
                         else if (press[LEFT])                     begin color_r <= color_r - 3'd1; preset_r <= 3'd0; flash_saved_r <= 1'b0; end
                     end
                     4'd2: begin // ZOOM (0..4)
-                        if (press[RIGHT] || press[YES] || change) begin zoom_r <= zoom_r == 3'd4 ? 3'd0 : zoom_r + 3'd1; preset_r <= 3'd0; flash_saved_r <= 1'b0; end
-                        else if (press[LEFT])                     begin zoom_r <= zoom_r == 3'd0 ? 3'd4 : zoom_r - 3'd1; preset_r <= 3'd0; flash_saved_r <= 1'b0; end
+                        if (press[RIGHT] || press[YES] || change) begin zoom_r <= zoom_r == 3'd3 ? 3'd0 : zoom_r + 3'd1; preset_r <= 3'd0; flash_saved_r <= 1'b0; end
+                        else if (press[LEFT])                     begin zoom_r <= zoom_r == 3'd0 ? 3'd3 : zoom_r - 3'd1; preset_r <= 3'd0; flash_saved_r <= 1'b0; end
                     end
                     4'd3: if (press[RIGHT] || press[LEFT] || press[YES] || change) begin bt709_r <= !bt709_r; preset_r <= 3'd0; flash_saved_r <= 1'b0; end
                     4'd4: begin // AUDIO ROUTE (0..3)
@@ -471,11 +484,15 @@ module menu #(
                         auto_prof_r <= !auto_prof_r; flash_saved_r <= 1'b0;
                     end
                     4'd8: if (press[RIGHT] || press[LEFT] || press[YES] || change) begin // SAVE FLASH
-                        flash_save_req <= 1'b1;
-                        flash_saved_r  <= 1'b1;
+                        flash_save_req <= 1'b1;     // SAVED appears when it is written
+                        flash_saved_r  <= 1'b0;
                     end
-                    default: if (press[RIGHT] || press[LEFT] || press[YES] || change) begin // DEFAULTS
+                    default: if (press[YES] || change) begin // DEFAULTS
                         load_defaults;
+                        if (res_r != first_resolution) begin    // this screen may not show it: ask, as for SCREEN
+                            previous <= res_r;
+                            asking_r <= 1'b1; seconds_r <= 4'd15; tick <= 26'd0;
+                        end
                     end
                 endcase
             end
