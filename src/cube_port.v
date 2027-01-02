@@ -22,7 +22,10 @@ module cube_port #(
     output reg  [5:0]  write_row,       // the row, modulo 40 (matches 40-row line_buf)
     output reg  [9:0]  write_column,
     output reg  [15:0] write_point,     // brightness, color
-    output reg         started,         // changes once a good picture or field, when row 6 is in (fixes INT 2X lead)
+    output reg         write_first,     // the point is in the first row of its picture or field,
+    output reg         write_last,      // or in the last one
+    output reg         started,         // changes once a good picture or field, when row 7 is in. Not earlier: pre_filter
+                                        // answers one row later, and the place of the picture must not depend on it
     output reg         pal,             // these four are set 18 lines before: 576 or 288 rows, not 480 or 240
     output reg         fast,            // 576 or 480 rows at once
     output reg         interlaced,
@@ -113,7 +116,7 @@ module cube_port #(
 
     // ------------------------------------------------------------ the rows that count
     // Two points share one blue and one red: a row starts on a blue one.
-    reg [9:0] column, row, first_point, first_row;
+    reg [9:0] column, row, first_point, first_row, last_row;
     reg [5:0] wr_row40;
     reg       in_row, row_counts, begins;
     always @(posedge clk54) begin
@@ -121,8 +124,9 @@ module cube_port #(
         first_point <= pal ? 10'd132 : fast ? 10'd122 : 10'd119;
         first_row   <= pal ? (fast ? 10'd44 : 10'd22 - {9'd0, middle_field}) : fast ? 10'd36 : 10'd18;
         begins      <= h == first_point - 10'd1 || h == first_point - 10'd2;     // h is still that of the point before
+        last_row    <= pal ? (fast ? 10'd575 : 10'd287) : fast ? 10'd479 : 10'd239;
         row         <= line - first_row;
-        row_counts  <= row < (pal ? (fast ? 10'd576 : 10'd288) : fast ? 10'd480 : 10'd240);
+        row_counts  <= row <= last_row;
         if (point) begin
             if (hs_rise) begin
                 in_row <= 1'b0;
@@ -138,8 +142,10 @@ module cube_port #(
             write        <= good && row_counts && !hs_rise && (in_row || (begins && point_blue));
             write_column <= in_row ? column : 10'd0;
             write_row    <= (row == 10'd0) ? 6'd0 : wr_row40;
+            write_first  <= row == 10'd0;
+            write_last   <= row == last_row;
             write_point  <= blank ? 16'h1080 : {point_y, point_c};
         end
-        if (write && good && row == 10'd6 && write_column == 10'd719) started <= !started;
+        if (write && good && row == 10'd7 && write_column == 10'd719) started <= !started;
     end
 endmodule

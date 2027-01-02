@@ -3,6 +3,7 @@
 # Source: https://github.com/SpiLiam/OpenCubeHDMI
 """Plays the console: writes one picture, or two fields, as the bytes of the digital port, and what the screen should then
 show. console.py MODE [smooth] [720p|1080p|1440p]
+console.py MODE rows: two pictures or fields whose colors give the number of each row, for bench_live.
 
 The expected picture is worked out from the definition (areas, means, BT.601), not from the way the chip does it.
 """
@@ -12,6 +13,7 @@ from modes import MODES, RESOLUTIONS
 
 mode = MODES[sys.argv[1]]
 smooth = "smooth" in sys.argv[2:]
+numbered = "rows" in sys.argv[2:]
 res_name = next((a for a in sys.argv[2:] if a in RESOLUTIONS), "1080p")
 res = RESOLUTIONS[res_name]
 W, H = 720, mode.rows
@@ -33,6 +35,11 @@ blanked = np.zeros((H, W), dtype=bool)
 blanked[two - 40:two - 20, 100:180] = True
 y[blanked] = 16
 cb[blanked[:, ::2]] = 128; cr[blanked[:, ::2]] = 128
+if numbered:            # no row between two others of the same side: pre_filter leaves these colors alone
+    number = np.arange(H) // mode.fields
+    y[:] = 128; blanked[:] = False
+    cb[:] = (16 + number % 220)[:, None]
+    cr[:] = (20 + 60 * (number // 220) + 12 * (np.arange(H) % mode.fields))[:, None]
 
 
 def byte_pair(row, column):
@@ -40,7 +47,10 @@ def byte_pair(row, column):
 
 
 lines = []
-for line in range(mode.halves // 2):
+pictures = 2 if numbered and mode.fields == 1 else 1
+for line in range(mode.halves // 2 * pictures):
+    if line == mode.halves // 2: cr += 12
+    line %= mode.halves // 2
     field = sum(line >= first - 5 for first in mode.first_lines) - 1
     field_row = line - mode.first_lines[field]
     row = field_row * mode.fields + field
@@ -62,8 +72,9 @@ for line in range(mode.halves // 2):
         else:
             a, b = (select | int(v) for v in rng.integers(0, 256, 2))
             lines += [select | bright, a, select | color, b]
-assert len(lines) == mode.size
+assert len(lines) == mode.size * pictures
 open("port.hex", "w", newline="\n").write("\n".join("%03x" % v for v in lines) + "\n")
+if numbered: sys.exit()
 
 
 def sharp_v(plane):

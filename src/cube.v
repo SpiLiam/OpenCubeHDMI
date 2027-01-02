@@ -47,11 +47,11 @@ module cube #(
     output reg        shown
 );
     // ------------------------------------------------------------ console input (clk54)
-    wire        write, started, pal, fast, interlaced, lower, mode_tog54, short_240p;
+    wire        write, write_first, write_last, started, pal, fast, interlaced, lower, mode_tog54, short_240p;
     wire [5:0]  write_row;
     wire [9:0]  write_column;
     wire [15:0] write_point;
-    cube_port port (clk54, data, csel, write, write_row, write_column, write_point, started,
+    cube_port port (clk54, data, csel, write, write_row, write_column, write_point, write_first, write_last, started,
                     pal, fast, interlaced, lower, mode_tog54, short_240p);
 
     // ------------------------------------------------------------ feedback CDC (clk -> clk54)
@@ -227,14 +227,14 @@ module cube #(
     );
 
     // ------------------------------------------------------------ enlarge & translucent GameCube OSD (clk)
-    wire        pf_write, pf_started;
+    wire        pf_write;
     wire [5:0]  pf_row;
     wire [9:0]  pf_col;
     wire [15:0] pf_point;
     pre_filter u_pre (
-        clk54, menu_reset, (edge54 >= 2'd2), (edge54 == 2'd2), fast, pal,
-        write, write_row, write_column, write_point, started,
-        pf_write, pf_row, pf_col, pf_point, pf_started
+        clk54, menu_reset, (edge54 >= 2'd2), (edge54 == 2'd2), fast,
+        write, write_first, write_last, write_row, write_column, write_point,
+        pf_write, pf_row, pf_col, pf_point
     );
 
     localparam PIC_DELAY = 67;
@@ -296,7 +296,7 @@ module cube #(
         x_sync       <= x_ext;
         y_sync       <= y_ext;
         even_sync    <= even;
-        arrive       <= {arrive[1:0], pf_started};
+        arrive       <= {arrive[1:0], started};
         arrived      <= arrive[2] != arrive[1];
         lower_in     <= {lower_in[0], lower_c};
         kind_in0     <= {short_240p_c, pal_c, !fast_c && !interlaced_c};
