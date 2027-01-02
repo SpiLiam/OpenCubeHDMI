@@ -153,7 +153,7 @@ module enlarge #(
     reg        shown_e  /* synthesis syn_preserve = 1 */;
     reg        active_row_e, v_in_win;
     reg [10:0] v_win_top, v_win_bot, v_win_top_m1;
-    reg [9:0]  row_start, col_start, col_end, col_span_r;
+    reg [9:0]  col_start, col_end, col_span_r;
     wire       field = held[1];
     reg [7:0]  place_in;
     reg [15:0] by_dist_hi, by_dist_lo;
@@ -183,23 +183,18 @@ module enlarge #(
         smooth_e    <= edge_mode == 2'd1;
         crisp_e     <= (edge_mode == 2'd2) || (edge_mode == 2'd3); // CRISP & ULTRA share pre_filter + chroma snap
         ultra_e     <= edge_mode == 2'd3;
-        dither_on_r <= (color_prof != 3'd0) || (scan_mode != 2'd0) || (mask_mode != 3'd0) || (edge_mode == 2'd3);
+        dither_on_r <= (color_prof != 3'd0) || (scan_mode != 2'd0) || (mask_mode != 3'd0);     // without these: 8 exact bits
         res_e    <= resolution;
         h_act_e  <= h_active;
         v_tot_e  <= v_total;
         v_tot_m1 <= v_tot_e - 11'd1;
         v_act_e  <= resolution == 2'd0 ? 11'd720 : resolution == 2'd2 ? 11'd1440 : 11'd1080;
         shown_e  <= shown;
-        // Vertical window & crop for INT / GBP exact integer scaling
+        // INT: two lines a row. Larger would need more rows than the 40 in memory: the console sends them too fast.
         if (zoom_e == 3'd1 && res_e == 2'd1 && !held[3]) begin
-            v_win_top <= 11'd60; v_win_bot <= 11'd1020; row_start <= 10'd0;
-        end else if (zoom_e == 3'd4) begin
-            row_start <= held[2] ? 10'd80 : 10'd40;
-            if (res_e == 2'd0)      begin v_win_top <= 11'd40; v_win_bot <= 11'd680;  end
-            else if (res_e == 2'd2) begin v_win_top <= 11'd0;  v_win_bot <= 11'd1440; end
-            else                    begin v_win_top <= 11'd60; v_win_bot <= 11'd1020; end
+            v_win_top <= 11'd60; v_win_bot <= 11'd1020;
         end else begin
-            v_win_top <= 11'd0; v_win_bot <= v_act_e; row_start <= 10'd0;
+            v_win_top <= 11'd0; v_win_bot <= v_act_e;
         end
         v_win_top_m1  <= (v_win_top == 11'd0) ? v_tot_m1 : (v_win_top - 11'd1);
         v_in_win      <= (y_turn >= v_win_top) && (y_turn < v_win_bot);
@@ -208,12 +203,6 @@ module enlarge #(
         if (settle) held <= now;
         if (zoom_e == 3'd1 && res_e == 2'd1 && !held[3]) begin
             {step, share_step} <= held[2] ? {8'd90, 10'd182} : {8'd45, 10'd364};
-        end else if (zoom_e == 3'd4) begin
-            case (res_e)
-                2'd0:    {step, share_step} <= held[2] ? {8'd90, 10'd182} : {8'd45, 10'd364}; // 4x GBA
-                2'd2:    {step, share_step} <= held[2] ? {8'd40, 10'd410} : {8'd20, 10'd819}; // 9x V GBA
-                default: {step, share_step} <= held[2] ? {8'd60, 10'd273} : {8'd30, 10'd546}; // 6x GBA
-            endcase
         end else case ({res_e, held[3:2]})
             4'b0000: {step, share_step} <= {8'd60,  10'd273};
             4'b0001: {step, share_step} <= {8'd120, 10'd137};
@@ -243,8 +232,8 @@ module enlarge #(
         wrap_val   <= next_place[7:0] - 8'd180;
         if (turn_row) begin
             if (next_first) begin
-                upper     <= row_start - 10'd1;
-                upper_m40 <= 6'd39; // row_start is always a multiple of 40 (0, 40, 80)
+                upper     <= 10'd1023;
+                upper_m40 <= 6'd39;
                 place     <= first_place[7:0];
             end else if (wrap_en) begin
                 upper     <= upper + 10'd1;
@@ -348,7 +337,7 @@ module enlarge #(
     reg [1:0]  zoom_div, zcnt;
     reg [1:0]  x_mod3;
     reg [2:0]  x_lcd, y_lcd;
-    wire [2:0] lcd_max = (res_e == 2'd0) ? 3'd3 : (res_e == 2'd2) ? 3'd7 : 3'd5;
+    wire [2:0] lcd_max = (res_e == 2'd0) ? 3'd2 : (res_e == 2'd2) ? 3'd5 : 3'd3;     // a point of the Game Boy: 2 rows
     wire       lcd_bar = (x_lcd == 3'd0) || (y_lcd == 3'd0);
     always @(posedge clk) begin
         h_mode_r <= h_mode;
@@ -358,20 +347,15 @@ module enlarge #(
             if (h_mode_r == 2'd3)      begin part_step <= 4'd6;  first_part <= 4'd11; at_left_h <= 8'd0;  at_right_h <= 8'd120; zoom_div <= 2'd2; end // 3x=1920
             else if (h_mode_r == 2'd2) begin part_step <= 4'd8;  first_part <= 4'd12; at_left_h <= 8'd20; at_right_h <= 8'd100; zoom_div <= 2'd1; end // 2x=1280
             else if (h_mode_r == 2'd1) begin part_step <= 4'd9;  first_part <= 4'd12; at_left_h <= 8'd0;  at_right_h <= 8'd80;  zoom_div <= 2'd1; end // 2x=1280
-            else                       begin part_step <= 4'd12; first_part <= 4'd14; at_left_h <= 8'd10; at_right_h <= 8'd70;  zoom_div <= 2'd0; end
+            else                       begin part_step <= 4'd12; first_part <= 4'd14; at_left_h <= 8'd14; at_right_h <= 8'd66;  zoom_div <= 2'd0; end
         end else if (zoom_e == 3'd3) begin // CROP704
             col_start <= 10'd8; col_end <= 10'd711; col_span_r <= 10'd703; zoom_div <= 2'd0;
-            case (h_mode_r)
-                2'd0:    begin part_step <= 4'd12; first_part <= 4'd14; at_left_h <= 8'd10; at_right_h <= 8'd70;  end
-                2'd1:    begin part_step <= 4'd9;  first_part <= 4'd12; at_left_h <= 8'd0;  at_right_h <= 8'd80;  end
-                2'd3:    begin part_step <= 4'd6;  first_part <= 4'd11; at_left_h <= 8'd0;  at_right_h <= 8'd120; end
-                default: begin part_step <= 4'd8;  first_part <= 4'd12; at_left_h <= 8'd15; at_right_h <= 8'd105; end
+            case (h_mode_r)     // no wider than the 704 columns: beyond, the last one would be repeated
+                2'd0:    begin part_step <= 4'd12; first_part <= 4'd14; at_left_h <= 8'd11; at_right_h <= 8'd69;  end
+                2'd1:    begin part_step <= 4'd9;  first_part <= 4'd12; at_left_h <= 8'd1;  at_right_h <= 8'd79;  end
+                2'd3:    begin part_step <= 4'd6;  first_part <= 4'd11; at_left_h <= 8'd1;  at_right_h <= 8'd118; end
+                default: begin part_step <= 4'd8;  first_part <= 4'd12; at_left_h <= 8'd16; at_right_h <= 8'd104; end
             endcase
-        end else if (zoom_e == 3'd4) begin // GBP 240x160 (480x160/320 double-sampled)
-            col_start <= 10'd120; col_end <= 10'd599; col_span_r <= 10'd479;
-            if (res_e == 2'd0)      begin part_step <= 4'd8; first_part <= 4'd12; at_left_h <= 8'd10; at_right_h <= 8'd70;  zoom_div <= 2'd1; end // 4x GBA
-            else if (res_e == 2'd2) begin part_step <= 4'd4; first_part <= 4'd12; at_left_h <= 8'd0;  at_right_h <= 8'd120; zoom_div <= 2'd3; end // 8x GBA
-            else                    begin part_step <= 4'd6; first_part <= 4'd12; at_left_h <= 8'd15; at_right_h <= 8'd105; zoom_div <= 2'd2; end // 6x GBA
         end else begin // FIT / INT
             col_start <= 10'd0; col_end <= 10'd719; col_span_r <= 10'd719; zoom_div <= 2'd0;
             case (h_mode_r)
@@ -1041,7 +1025,7 @@ module enlarge #(
     // 3 explicit zero-function TPDF 12->8-bit dither + post-LUT TV-Limited clamp channels (Verilator/Gowin safe!)
     reg [15:0] lfsr_a = 16'hACE1;
     reg [15:0] lfsr_b = 16'hBEEF;
-    reg signed [4:0] tpdf_r, tpdf_g, tpdf_b;
+    reg signed [5:0] tpdf_r, tpdf_g, tpdf_b;
     reg [11:0] sel12_r_r, sel12_g_r, sel12_b_r;
     reg        dith_en_r, tv_d_r, tv_d2_r;
     reg [7:0]  dith1_r, dith1_g, dith1_b;
@@ -1050,8 +1034,8 @@ module enlarge #(
     generate
         for (tc = 0; tc < 3; tc = tc + 1) begin : tpdf_ch
             wire [11:0] vc = (tc == 0) ? sel12_r_r : (tc == 1) ? sel12_g_r : sel12_b_r;
-            wire signed [4:0] tn = (tc == 0) ? tpdf_r : (tc == 1) ? tpdf_g : tpdf_b;
-            wire signed [13:0] sc = $signed({2'd0, vc}) + {{9{tn[4]}}, tn};
+            wire signed [5:0] tn = (tc == 0) ? tpdf_r : (tc == 1) ? tpdf_g : tpdf_b;
+            wire signed [13:0] sc = $signed({2'd0, vc}) + {{8{tn[5]}}, tn};
             wire [7:0]  qd = (!dith_en_r || vc == 12'd0 || vc >= 12'd4080) ? vc[11:4]
                            : sc[13] ? 8'd0
                            : (sc[12:4] >= 9'd255) ? 8'd255
@@ -1301,9 +1285,10 @@ module enlarge #(
         sel12_r_r <= color_on_r ? lut3d_r : pre12_out[35:24];
         sel12_g_r <= color_on_r ? lut3d_g : pre12_out[23:12];
         sel12_b_r <= color_on_r ? lut3d_b : pre12_out[11:0];
-        tpdf_r    <= $signed({1'b0, lfsr_a[3:0]})  + $signed({1'b0, lfsr_b[3:0]})  - 5'sd7;
-        tpdf_g    <= $signed({1'b0, lfsr_a[7:4]})  + $signed({1'b0, lfsr_b[7:4]})  - 5'sd7;
-        tpdf_b    <= $signed({1'b0, lfsr_a[11:8]}) + $signed({1'b0, lfsr_b[11:8]}) - 5'sd7;
+        // from -15 to 15 sixteenths, and 8 to round: 6 bits, 5 would wrap above 15
+        tpdf_r    <= $signed({2'b00, lfsr_a[3:0]})  + $signed({2'b00, lfsr_b[3:0]})  - 6'sd7;
+        tpdf_g    <= $signed({2'b00, lfsr_a[7:4]})  + $signed({2'b00, lfsr_b[7:4]})  - 6'sd7;
+        tpdf_b    <= $signed({2'b00, lfsr_a[11:8]}) + $signed({2'b00, lfsr_b[11:8]}) - 6'sd7;
         dith_en_r <= dither_on_r;
         tv_d_r    <= tv_e;
         dith1_r   <= qd_r;
