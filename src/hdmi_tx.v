@@ -111,6 +111,14 @@ module hdmi_tx #(
     reg        even_ext  /* synthesis syn_preserve = 1 */ = 1'b0;
     reg        odd_ext   /* synthesis syn_preserve = 1 */ = 1'b1;
     initial begin even = 0; odd = 1; end
+    // x == h_end in two levels of LUTs (two bits of each side per LUT, then their AND) instead of a carry chain.
+    wire [5:0] x_same    /* synthesis syn_keep = 1 */;
+    wire [5:0] x_ext_same /* synthesis syn_keep = 1 */;
+    genvar b;
+    generate for (b = 0; b < 6; b = b + 1) begin : same
+        assign x_same[b]     = x[2*b+1:2*b]     == h_end[2*b+1:2*b];
+        assign x_ext_same[b] = x_ext[2*b+1:2*b] == h_end_ext[2*b+1:2*b];
+    end endgenerate
     always @(posedge clk) begin
         h_act_t    <= h_active;
         h_tot_t    <= h_total;
@@ -178,11 +186,11 @@ module hdmi_tx #(
         longer     <= longer_ge && longer_lt;
         h_end      <= longer ? h_long : h_short;
         h_end_ext  <= longer ? h_long : h_short;
-        last_x     <= x == h_end;
-        last_x_cmp <= x == h_end;
-        last_x_pkt <= x == h_end;
+        last_x     <= &x_same;
+        last_x_cmp <= &x_same;
+        last_x_pkt <= &x_same;
         last_y     <= y == v_last;
-        last_x_ext <= x_ext == h_end_ext;
+        last_x_ext <= &x_ext_same;
         last_y_ext <= y_ext == v_last_ext;
         // Precompute next_y unconditionally (y changes only once per line) to drop the 11-bit adder from y's critical path.
         next_y     <= last_y ? 11'd0 : y + 11'd1;
