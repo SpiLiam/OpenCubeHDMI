@@ -224,7 +224,7 @@ module enlarge #(
             2'b11: last_row <= 10'd575;
         endcase
         first_place <= 9'd180 + {2'd0, step[7:1]} - (!field ? 9'd90 : held[0] ? 9'd135 : 9'd45);
-        sharp       <= !field && !smooth_e;
+        sharp       <= !field && !smooth_e && !ultra_e;     // in ULTRA this is for the colors: smooth, 0.1 to 0.2 dB better
 
         next_first <= y_turn == v_win_top_m1;
         next_place <= {1'b0, place} + {1'b0, step};
@@ -418,7 +418,7 @@ module enlarge #(
         fill_p <= filling[0];
 
         if (zoom_div != 2'd0) share <= 5'd0;
-        else if (smooth_e)    share <= {1'b0, part};
+        else if (smooth_e || (ultra_e && !field)) share <= {1'b0, part};
         else case (h_mode_r)
             2'd1: case (part)
                 4'd4:    share <= 5'd1;
